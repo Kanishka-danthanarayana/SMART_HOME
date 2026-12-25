@@ -1,0 +1,9 @@
+{
+  "name": "aura-hub-bridge",
+  "version": "1.0.0",
+  "type": "module",
+  "dependencies": {
+    "mqtt": "^5.10.1",
+    "ws": "^8.18.0"
+  }
+}

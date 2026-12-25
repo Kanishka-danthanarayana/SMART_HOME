@@ -1,0 +1,454 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Layers,
+  Moon,
+  PowerOff,
+  RotateCw,
+  Sparkles,
+  Sun,
+  Wrench,
+  Zap,
+  Building2,
+  Home,
+  Download,
+  Lock,
+  Wifi,
+  Globe,
+} from 'lucide-react';
+import { LuxuryHome3D } from './components/LuxuryHome3D';
+import { ControlPanel } from './components/ControlPanel';
+import { InstallerModal } from './components/InstallerModal';
+import { BeforeInstallPromptEvent, InstallAppModal } from './components/InstallAppModal';
+import { useSmartHomeBridge } from './hooks/useSmartHomeBridge';
+import { DeviceType, FloorLevel, ViewMode } from './types';
+
+export function App() {
+  const {
+    config,
+    setConfig,
+    customerSlug,
+    connectionStatus,
+    connectionMode,
+    mixedContentBlocked,
+    lastEvent,
+    pinPrompt,
+    submitPin,
+    linkHomeFromCode,
+    connectToHub,
+    reconnectNow,
+    toggleDevice,
+    setDeviceLevel,
+    applyScene,
+    addDevice,
+    removeDevice,
+    importCadBlueprint,
+    resetToDefault,
+  } = useSmartHomeBridge();
+
+  const floorLayers = [...config.cadBlueprint.layers]
+    .filter((l) => l.kind === 'floor')
+    .sort((a, b) => a.elevationMeters - b.elevationMeters);
+
+  const [viewMode, setViewMode] = useState<ViewMode>('all');
+  const [timeOfDay, setTimeOfDay] = useState<'day' | 'night'>('night');
+  const [autoRotate, setAutoRotate] = useState<boolean>(false);
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
+  const [installerOpen, setInstallerOpen] = useState(false);
+  const [installModalOpen, setInstallModalOpen] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('download') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [pinEntry, setPinEntry] = useState('');
+  const [clickToPlaceActive, setClickToPlaceActive] = useState(false);
+
+  useEffect(() => {
+    const handler = (e: Event) => {
+      e.preventDefault();
+      setDeferredPrompt(e as BeforeInstallPromptEvent);
+    };
+    window.addEventListener('beforeinstallprompt', handler);
+    return () => window.removeEventListener('beforeinstallprompt', handler);
+  }, []);
+  const isLockedCustomerApp = (() => {
+    try {
+      const p = new URLSearchParams(window.location.search);
+      return p.get('app') === '1' || window.location.hash.includes('&app=1');
+    } catch {
+      return false;
+    }
+  })();
+
+  const [pendingDeviceTemplate, setPendingDeviceTemplate] = useState<{
+    name: string;
+    room: string;
+    floor: FloorLevel;
+    type: DeviceType;
+    zigbeeTopic: string;
+    wattage: number;
+  }>({
+    name: 'New Accent Light',
+    room: 'Grand Living',
+    floor: 0,
+    type: 'light',
+    zigbeeTopic: 'zigbee2mqtt/new_switch',
+    wattage: 25,
+  });
+
+  const activeWatts = config.devices
+    .filter((d) => d.on)
+    .reduce((sum, d) => sum + d.wattage, 0);
+
+  const handlePlaceDevice = (floor: FloorLevel, x: number, z: number) => {
+    addDevice({
+      name: pendingDeviceTemplate.name || 'Smart Switch',
+      room: pendingDeviceTemplate.room || 'Custom Room',
+      floor,
+      type: pendingDeviceTemplate.type,
+      on: true,
+      level: pendingDeviceTemplate.type === 'ac' ? 22 : 85,
+      wattage: pendingDeviceTemplate.wattage || 25,
+      zigbeeTopic: pendingDeviceTemplate.zigbeeTopic || 'zigbee2mqtt/custom_switch',
+      position: { x, z },
+    });
+    setClickToPlaceActive(false);
+  };
+
+  return (
+    <div className="relative w-full h-full flex flex-col bg-[#050609] overflow-hidden">
+      {/* Subtle Ambient Champagne & Obsidian Radial Glow */}
+      <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_32%_22%,rgba(232,199,135,0.10),transparent_52%),radial-gradient(circle_at_80%_80%,rgba(56,189,248,0.05),transparent_45%)]" />
+
+      {/* Top Luxury Header Bar */}
+      <header className="relative z-20 flex items-center justify-between px-3 md:px-7 py-2.5 md:py-3 border-b border-[#e8c787]/15 bg-[#08090e]/80 backdrop-blur-2xl">
+        <div className="flex items-center gap-2.5 md:gap-3 min-w-0">
+          <div className="w-8 h-8 md:w-9 md:h-9 shrink-0 rounded-xl bg-gradient-to-br from-gold-300 to-gold-600 flex items-center justify-center text-[#07080d] font-serif font-bold text-base md:text-lg shadow-[0_0_20px_rgba(229,184,105,0.35)]">
+            A
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h1 className="font-serif text-base sm:text-lg md:text-2xl tracking-wide text-stone-100 leading-none truncate">
+                {config.homeName}
+              </h1>
+              <button
+                type="button"
+                onClick={reconnectNow}
+                title="Click to re-probe Local Wi-Fi / Internet connection"
+                className={`shrink-0 inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full font-medium border transition ${
+                  connectionStatus === 'connected'
+                    ? connectionMode === 'local'
+                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                      : 'bg-sky-500/15 text-sky-300 border-sky-500/35'
+                    : 'bg-gold-400/15 text-gold-300 border-gold-400/30'
+                }`}
+              >
+                {connectionStatus === 'connected' ? (
+                  connectionMode === 'local' ? (
+                    <>
+                      <Wifi className="w-2.5 h-2.5" /> LOCAL WI-FI
+                    </>
+                  ) : (
+                    <>
+                      <Globe className="w-2.5 h-2.5" /> INTERNET
+                    </>
+                  )
+                ) : (
+                  '● 3D'
+                )}
+              </button>
+            </div>
+            <p className="text-[10px] md:text-[11px] text-stone-400 mt-0.5 truncate">{config.customerName}</p>
+          </div>
+        </div>
+
+        {/* Right Telemetry, Install App & Installer Button */}
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 px-2.5 md:px-3 py-1.5 rounded-xl bg-white/[0.04] border border-white/[0.07]">
+            <Zap className="w-3.5 h-3.5 text-gold-400" />
+            <span className="text-[11px] md:text-xs font-medium text-stone-200">{activeWatts} W</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setInstallModalOpen(true)}
+            className="flex items-center gap-1.5 px-2.5 md:px-3 py-1.5 md:py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-xs font-medium text-emerald-200 transition"
+            title="Download / Install Full Offline App & Local/Internet Setup"
+          >
+            <Download className="w-3.5 h-3.5 text-emerald-300" />
+            <span className="hidden sm:inline">Get App</span>
+          </button>
+
+          {!isLockedCustomerApp && (
+            <button
+              type="button"
+              onClick={() => setInstallerOpen(true)}
+              className="flex items-center gap-1.5 px-2.5 md:px-3 py-1.5 md:py-2 rounded-xl bg-white/[0.05] hover:bg-gold-400/20 border border-white/10 hover:border-gold-400/40 text-xs font-medium text-stone-300 transition"
+              title="Installer & Footprint Studio"
+            >
+              <Wrench className="w-3.5 h-3.5 text-gold-300" />
+              <span className="hidden sm:inline">Setup</span>
+            </button>
+          )}
+        </div>
+      </header>
+
+      {/* Main Content Area: 3D Stage + Control Panel */}
+      <main className="relative flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden p-2 sm:p-3 md:p-5 gap-2 sm:gap-3 md:gap-5">
+        {/* 3D Interactive House Stage */}
+        <section className="relative flex-1 min-h-[220px] rounded-2xl overflow-hidden border border-white/[0.07] bg-[#07080d] shadow-2xl">
+          <LuxuryHome3D
+            cadBlueprint={config.cadBlueprint}
+            devices={config.devices}
+            viewMode={
+              clickToPlaceActive
+                ? (`floor:${pendingDeviceTemplate.floor}` as ViewMode)
+                : viewMode
+            }
+            timeOfDay={timeOfDay}
+            autoRotate={autoRotate && !clickToPlaceActive}
+            selectedDeviceId={selectedDeviceId}
+            installerMode={clickToPlaceActive}
+            activeInstallFloor={pendingDeviceTemplate.floor}
+            onToggleDevice={toggleDevice}
+            onSelectDevice={setSelectedDeviceId}
+            onPlaceDevice={handlePlaceDevice}
+          />
+
+          {/* Top-Left Live Status Toast */}
+          <div className="pointer-events-none absolute top-3 left-3 right-3 flex items-center justify-between">
+            <div className="px-3 py-1.5 rounded-full luxury-glass text-[11px] text-stone-300 flex items-center gap-2">
+              <span className="w-1.5 h-1.5 rounded-full bg-gold-400 animate-pulse" />
+              <span>
+                {clickToPlaceActive
+                  ? `Tap anywhere on ${
+                      floorLayers[pendingDeviceTemplate.floor]?.name || `Floor ${pendingDeviceTemplate.floor}`
+                    } to place "${pendingDeviceTemplate.name}"`
+                  : lastEvent}
+              </span>
+            </div>
+
+            {clickToPlaceActive && (
+              <button
+                type="button"
+                onClick={() => setClickToPlaceActive(false)}
+                className="pointer-events-auto px-3 py-1.5 rounded-full bg-rose-500 text-white text-xs font-semibold"
+              >
+                Cancel Placement
+              </button>
+            )}
+          </div>
+
+          {/* Bottom-Left 3D Camera & Floor View Controls */}
+          <div className="absolute bottom-2.5 sm:bottom-3 left-2.5 sm:left-3 right-2.5 sm:right-3 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-between gap-1.5 sm:gap-2 pointer-events-none">
+            <div className="pointer-events-auto flex items-center gap-1 p-1 rounded-xl luxury-glass overflow-x-auto no-scrollbar max-w-full">
+              {(
+                [
+                  { id: 'all', label: `${floorLayers.length}-Story`, icon: Building2 },
+                  { id: 'exploded', label: 'Exploded', icon: Layers },
+                  ...floorLayers.map((fl, idx) => ({
+                    id: `floor:${idx}` as ViewMode,
+                    label: fl.name.replace(/\s*Floor$/i, ''),
+                    icon: Home,
+                  })),
+                ] as const
+              ).map((m) => {
+                const Icon = m.icon;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setViewMode(m.id)}
+                    className={`shrink-0 flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition ${
+                      viewMode === m.id
+                        ? 'bg-gold-400 text-[#090a0f] font-semibold'
+                        : 'text-stone-300 hover:bg-white/10'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    <span>{m.label}</span>
+                  </button>
+                );
+              })}
+
+              <div className="w-px h-4 bg-white/10 mx-0.5 shrink-0" />
+
+              <button
+                type="button"
+                onClick={() => setTimeOfDay((t) => (t === 'night' ? 'day' : 'night'))}
+                className={`shrink-0 flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition ${
+                  timeOfDay === 'day'
+                    ? 'bg-sky-400/20 text-sky-200 border border-sky-400/40'
+                    : 'bg-indigo-500/15 text-indigo-200 border border-indigo-400/30'
+                }`}
+                title="Switch between Daytime Sunlight and Nighttime Ambient"
+              >
+                {timeOfDay === 'day' ? (
+                  <>
+                    <Sun className="w-3.5 h-3.5 text-amber-300" />
+                    <span>Daytime</span>
+                  </>
+                ) : (
+                  <>
+                    <Moon className="w-3.5 h-3.5 text-sky-300" />
+                    <span>Nighttime</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAutoRotate((v) => !v)}
+                className={`shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition ${
+                  autoRotate
+                    ? 'bg-gold-400/20 text-gold-300 border border-gold-400/30'
+                    : 'text-stone-400 hover:bg-white/10'
+                }`}
+                title="Toggle Auto-Rotate"
+              >
+                <RotateCw className={`w-3.5 h-3.5 ${autoRotate ? 'animate-spin' : ''}`} style={{ animationDuration: '6s' }} />
+              </button>
+            </div>
+
+            {/* Quick Luxury Scenes */}
+            <div className="pointer-events-auto flex items-center gap-1.5 p-1 rounded-xl luxury-glass overflow-x-auto no-scrollbar max-w-full">
+              <button
+                type="button"
+                onClick={() => applyScene('evening')}
+                className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-gold-400/15 hover:bg-gold-400/25 text-gold-300 text-[11px] font-medium transition"
+              >
+                <Sparkles className="w-3 h-3" /> Evening
+              </button>
+              <button
+                type="button"
+                onClick={() => applyScene('night')}
+                className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-stone-200 text-[11px] font-medium transition"
+              >
+                <Moon className="w-3 h-3 text-sky-300" /> Night
+              </button>
+              <button
+                type="button"
+                onClick={() => applyScene('showcase')}
+                className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-stone-200 text-[11px] font-medium transition"
+              >
+                <Sun className="w-3 h-3 text-amber-300" /> Showcase
+              </button>
+              <button
+                type="button"
+                onClick={() => applyScene('all_off')}
+                className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-[11px] font-medium transition"
+              >
+                <PowerOff className="w-3 h-3" /> All Off
+              </button>
+            </div>
+          </div>
+
+          {/* Touch Hint */}
+          <div className="pointer-events-none hidden lg:block absolute top-3 right-3 px-3 py-1.5 rounded-full bg-black/40 border border-white/5 text-[10px] text-stone-400">
+            Drag to rotate 360° • Scroll/Pinch to zoom • Tap any light or fan to toggle
+          </div>
+        </section>
+
+        {/* Right / Bottom Luxury Control Panel */}
+        <ControlPanel
+          devices={config.devices}
+          floorNames={floorLayers.map((l) => l.name)}
+          selectedDeviceId={selectedDeviceId}
+          onSelectDevice={setSelectedDeviceId}
+          onToggleDevice={toggleDevice}
+          onSetLevel={setDeviceLevel}
+        />
+      </main>
+
+      {/* Installer & Footprint Studio Modal */}
+      <InstallerModal
+        isOpen={installerOpen}
+        onClose={() => setInstallerOpen(false)}
+        config={config}
+        setConfig={setConfig}
+        onConnectHub={connectToHub}
+        onAddDevice={addDevice}
+        onRemoveDevice={removeDevice}
+        onImportCadBlueprint={importCadBlueprint}
+        onResetDefault={resetToDefault}
+        clickToPlaceActive={clickToPlaceActive}
+        setClickToPlaceActive={setClickToPlaceActive}
+        pendingDeviceTemplate={pendingDeviceTemplate}
+        setPendingDeviceTemplate={setPendingDeviceTemplate}
+      />
+
+      {/* Download / Offline App Install Modal */}
+      <InstallAppModal
+        isOpen={installModalOpen}
+        onClose={() => setInstallModalOpen(false)}
+        homeName={config.homeName}
+        customerSlug={customerSlug}
+        localHubUrl={config.localHubUrl}
+        remoteHubUrl={config.remoteHubUrl}
+        connectionStatus={connectionStatus}
+        connectionMode={connectionMode}
+        deferredPrompt={deferredPrompt}
+        onClearPrompt={() => setDeferredPrompt(null)}
+        onLinkHome={linkHomeFromCode}
+      />
+
+      {/* Customer Home PIN Gate */}
+      {pinPrompt && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!pinEntry.trim()) return;
+              const ok = await submitPin(pinEntry.trim());
+              if (ok) setPinEntry('');
+            }}
+            className="luxury-glass rounded-2xl w-full max-w-sm p-6 border border-gold-400/30 space-y-4 text-center"
+          >
+            <div className="w-12 h-12 mx-auto rounded-2xl bg-gold-400/15 border border-gold-400/40 flex items-center justify-center text-gold-300">
+              <Lock className="w-6 h-6" />
+            </div>
+            <div>
+              <h2 className="font-serif text-xl text-stone-100">{pinPrompt.homeName}</h2>
+              <p className="text-xs text-stone-400 mt-1">
+                Enter your Home PIN to unlock and cache this smart home offline.
+              </p>
+            </div>
+            <input
+              type="password"
+              inputMode="numeric"
+              autoFocus
+              value={pinEntry}
+              onChange={(e) => setPinEntry(e.target.value)}
+              placeholder="Enter Home PIN"
+              className="w-full px-4 py-3 rounded-xl bg-black/50 border border-white/15 text-center text-lg tracking-[0.35em] text-white outline-none focus:border-gold-400"
+            />
+            {pinPrompt.error && <p className="text-xs text-rose-400">{pinPrompt.error}</p>}
+            <button
+              type="submit"
+              className="w-full py-2.5 rounded-xl bg-gold-400 hover:bg-gold-300 text-slate-950 font-semibold text-sm transition"
+            >
+              Unlock Smart Home
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* Optional HTTPS -> Local Mixed-Content Hint Pill when Local Wi-Fi fails in Browser */}
+      {mixedContentBlocked && config.localHubUrl && (
+        <div className="fixed bottom-3 right-3 z-30">
+          <button
+            type="button"
+            onClick={() => setInstallModalOpen(true)}
+            className="px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-[11px] text-amber-200 font-medium shadow-lg backdrop-blur"
+          >
+            Using without internet? Tap for Full App / Local Wi-Fi Link
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;

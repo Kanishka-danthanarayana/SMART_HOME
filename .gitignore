@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+cad-app/node_modules/
+server/node_modules/
+
+# Build & bundle outputs
+dist/
+cad-app/dist/
+*.tsbuildinfo
+
+# Cloudflare Wrangler & local runtime DBs
+.wrangler/
+.dev.vars
+server/projects-db.json
+projects-db.json
+
+# Environment & editor/OS files
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+*.log

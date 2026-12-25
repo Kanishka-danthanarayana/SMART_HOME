@@ -1,0 +1,1504 @@
+import React, { useEffect, useRef } from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import {
+  CadBlueprint,
+  CadLineSegment,
+  CadStaircase,
+  FloorLevel,
+  SmartDevice,
+  ViewMode,
+} from '../types';
+import {
+  buildContinuousWallRuns,
+  buildRoofLayerGeometry,
+  ContinuousWallRun,
+  getBlueprintBounds,
+  getFloorOffsetAtPoint,
+  getFloorSplitZones,
+  getMinFloorOffsetForSegment,
+  mergeCollinearSegments,
+  Point2D,
+  resolveStaircasePlans,
+  SlabPolygon,
+  splitWallByOpenings,
+  splitWallRunsByFloorZones,
+} from '../utils/cadGeometry';
+import { buildLandscapedGarden } from '../../shared/gardenBuilder';
+import {
+  createFloorLightmap,
+  FloorLightmapHandle,
+  LightSeg2D,
+  patchMaterialWithFloorLightmap,
+  RoomLightSource,
+} from '../../shared/roomLightOcclusion';
+import {
+  computeWallTopProfile,
+  extractRoofTriangles,
+  extractSlabCeilingTriangles,
+  getRoofCeilingAtXZ,
+  getRoofTrianglesForFloor,
+  minTopYInSpan,
+  RoofTri3D,
+  thickenRoofPositions,
+} from '../../shared/roofWallClipper';
+import {
+  createArchitecturalMaterials,
+  createSkyEnvironmentTexture,
+} from '../../shared/realisticMaterials';
+
+interface LuxuryHome3DProps {
+  cadBlueprint: CadBlueprint;
+  devices: SmartDevice[];
+  viewMode: ViewMode;
+  timeOfDay: 'day' | 'night';
+  autoRotate: boolean;
+  selectedDeviceId: string | null;
+  installerMode: boolean;
+  activeInstallFloor: FloorLevel;
+  onToggleDevice: (id: string) => void;
+  onSelectDevice: (id: string) => void;
+  onPlaceDevice?: (floor: FloorLevel, x: number, z: number) => void;
+}
+
+interface DeviceVisual {
+  group: THREE.Group;
+  bulbMat: THREE.MeshStandardMaterial;
+  haloMat: THREE.MeshBasicMaterial;
+  pointLight?: THREE.PointLight;
+  lightStrength?: number;
+  fanBlades?: THREE.Group;
+  fanSpeed: number;
+  ringMat: THREE.MeshBasicMaterial;
+}
+
+interface RoofLayerRuntime {
+  group: THREE.Group;
+  parentFloorIndex: FloorLevel;
+  roofOrder: number;
+}
+
+const STORY_HEIGHT = 3.0;
+const WALL_HEIGHT = 2.85;
+const SLAB_THICKNESS = 0.16;
+
+export const LuxuryHome3D: React.FC<LuxuryHome3DProps> = ({
+  cadBlueprint,
+  devices,
+  viewMode,
+  timeOfDay,
+  autoRotate,
+  selectedDeviceId,
+  installerMode,
+  activeInstallFloor,
+  onToggleDevice,
+  onSelectDevice,
+  onPlaceDevice,
+}) => {
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  const propsRef = useRef({
+    devices,
+    viewMode,
+    timeOfDay,
+    autoRotate,
+    selectedDeviceId,
+    installerMode,
+    activeInstallFloor,
+    onToggleDevice,
+    onSelectDevice,
+    onPlaceDevice,
+  });
+  propsRef.current = {
+    devices,
+    viewMode,
+    timeOfDay,
+    autoRotate,
+    selectedDeviceId,
+    installerMode,
+    activeInstallFloor,
+    onToggleDevice,
+    onSelectDevice,
+    onPlaceDevice,
+  };
+
+  const sceneRef = useRef<THREE.Scene | null>(null);
+  const floorGroupsRef = useRef<THREE.Group[]>([]);
+  const roofLayersRef = useRef<RoofLayerRuntime[]>([]);
+  const deviceVisualsRef = useRef<Map<string, DeviceVisual>>(new Map());
+  const floorHitPlanesRef = useRef<THREE.Mesh[]>([]);
+  const floorLightmapsRef = useRef<Array<FloorLightmapHandle>>([]);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    floorGroupsRef.current = [];
+    roofLayersRef.current = [];
+    floorHitPlanesRef.current = [];
+    floorLightmapsRef.current = [];
+
+    const bounds = getBlueprintBounds(cadBlueprint);
+    const floorLayers = [...cadBlueprint.layers]
+      .filter((l) => l.kind === 'floor')
+      .sort((a, b) => a.elevationMeters - b.elevationMeters);
+    const numFloors = Math.max(1, floorLayers.length);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#0c0f18');
+    scene.fog = new THREE.FogExp2('#0c0f18', 0.0075);
+    sceneRef.current = scene;
+
+    const initW = Math.max(1, container.clientWidth);
+    const initH = Math.max(1, container.clientHeight);
+    const initAspect = initW / initH;
+    const initFov = initAspect < 1 ? Math.min(64, 40 / Math.max(0.62, initAspect)) : 40;
+    const camera = new THREE.PerspectiveCamera(initFov, initAspect, 0.1, 180);
+    const camDist = Math.max(18, bounds.span * 1.38);
+    camera.position.set(
+      bounds.cx + camDist * 0.56,
+      Math.max(18, numFloors * 4.5 + camDist * 0.45),
+      bounds.cz + camDist * 0.96
+    );
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(initW, initH, false);
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    renderer.domElement.style.display = 'block';
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.12;
+    container.appendChild(renderer.domElement);
+
+    const skyEnvRt = createSkyEnvironmentTexture(THREE, renderer);
+    scene.environment = skyEnvRt.texture;
+    scene.environmentIntensity = 0.25;
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.06;
+    controls.maxPolarAngle = Math.PI / 2 - 0.04;
+    controls.minDistance = 8;
+    controls.maxDistance = Math.max(55, bounds.span * 3);
+    controls.target.set(bounds.cx, Math.max(2.0, numFloors * 1.35), bounds.cz);
+
+    const hemiLight = new THREE.HemisphereLight('#a9c2eb', '#16120e', 0.2);
+    scene.add(hemiLight);
+
+    const dirLight = new THREE.DirectionalLight('#c9dbf7', 0.2);
+    dirLight.position.set(bounds.cx + 16, 28, bounds.cz + 18);
+    dirLight.castShadow = true;
+    dirLight.shadow.mapSize.set(2048, 2048);
+    dirLight.shadow.bias = -0.0005;
+    dirLight.shadow.normalBias = 0.025;
+    dirLight.shadow.camera.near = 2;
+    dirLight.shadow.camera.far = 75;
+    const d = Math.max(18, bounds.span * 0.85);
+    dirLight.shadow.camera.left = -d;
+    dirLight.shadow.camera.right = d;
+    dirLight.shadow.camera.top = d;
+    dirLight.shadow.camera.bottom = -d;
+    scene.add(dirLight);
+
+    const rimLight = new THREE.DirectionalLight('#ffe4ba', 0.16);
+    rimLight.position.set(bounds.cx - 16, 14, bounds.cz - 16);
+    scene.add(rimLight);
+
+    // Landscaped Green Garden & Trees contoured to match non-flat / split-level ground floors
+    const plinthW = Math.max(20, bounds.maxX - bounds.minX + 6);
+    const plinthD = Math.max(20, bounds.maxY - bounds.minY + 6);
+    const floorSplitZonesList = floorLayers.map((fl) =>
+      getFloorSplitZones(cadBlueprint, fl.id, WALL_HEIGHT)
+    );
+    const groundSplitZones = floorSplitZonesList[0] || [];
+    const allFloorSlabs = floorSplitZonesList.flatMap((zones) =>
+      zones.flatMap((z) => [...z.interior, ...z.outdoor])
+    );
+    const garden = buildLandscapedGarden(THREE, {
+      bounds,
+      groundSplitZones,
+      allFloorSlabs,
+      slabThickness: SLAB_THICKNESS,
+    });
+    scene.add(garden.group);
+
+    const dayBg = new THREE.Color('#e6eef8');
+    const nightBg = new THREE.Color('#0c1018');
+    const daySun = new THREE.Color('#fff4e0');
+    const nightSun = new THREE.Color('#c9dbf7');
+    const dayHemiSky = new THREE.Color('#eef6ff');
+    const nightHemiSky = new THREE.Color('#a9c2eb');
+    const dayHemiGround = new THREE.Color('#9d8a73');
+    const nightHemiGround = new THREE.Color('#16120e');
+
+    // Shared Realistic Architectural Materials
+    const archMats = createArchitecturalMaterials(THREE);
+    const {
+      floorMat,
+      balconyMat,
+      woodMat,
+      wallMat,
+      wallTrimMat,
+      glassMat,
+      goldMat,
+      fenceMat,
+      roofMaterials,
+    } = archMats;
+
+    const addSlab = (
+      parent: THREE.Group,
+      slab: SlabPolygon,
+      mat: THREE.Material,
+      thickness = SLAB_THICKNESS,
+      topY = 0
+    ) => {
+      if (slab.outline.length < 3) return;
+      const shape = new THREE.Shape();
+      slab.outline.forEach((pt: Point2D, idx: number) => {
+        if (idx === 0) shape.moveTo(pt.x, -pt.y);
+        else shape.lineTo(pt.x, -pt.y);
+      });
+      shape.closePath();
+
+      if (slab.holes) {
+        slab.holes.forEach((hole) => {
+          if (hole.length < 3) return;
+          const path = new THREE.Path();
+          hole.forEach((pt, idx) => {
+            if (idx === 0) path.moveTo(pt.x, -pt.y);
+            else path.lineTo(pt.x, -pt.y);
+          });
+          path.closePath();
+          shape.holes.push(path);
+        });
+      }
+
+      const geo = new THREE.ExtrudeGeometry(shape, {
+        depth: thickness,
+        bevelEnabled: false,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.rotation.x = -Math.PI / 2;
+      mesh.position.y = topY - thickness;
+      mesh.receiveShadow = true;
+      mesh.castShadow = true;
+      parent.add(mesh);
+    };
+
+    const addSegmentBox = (
+      parent: THREE.Group,
+      x1: number,
+      y1: number,
+      x2: number,
+      y2: number,
+      height: number,
+      thickness: number,
+      centerY: number,
+      mat: THREE.Material,
+      castShadow = true
+    ) => {
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const len = Math.hypot(dx, dy);
+      if (len < 0.02) return;
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(len, height, thickness), mat);
+      mesh.position.set((x1 + x2) / 2, centerY, (y1 + y2) / 2);
+      mesh.rotation.y = -Math.atan2(dy, dx);
+      mesh.castShadow = castShadow;
+      mesh.receiveShadow = true;
+      parent.add(mesh);
+      return mesh;
+    };
+
+    const addBeam3DWithMat = (
+      parent: THREE.Group,
+      p1: [number, number, number],
+      p2: [number, number, number],
+      width: number,
+      height: number,
+      mat: THREE.Material
+    ) => {
+      const v1 = new THREE.Vector3(...p1);
+      const v2 = new THREE.Vector3(...p2);
+      const dist = v1.distanceTo(v2);
+      if (dist < 0.02) return;
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(width, height, dist), mat);
+      beam.position.copy(v1).add(v2).multiplyScalar(0.5);
+      beam.lookAt(v2);
+      parent.add(beam);
+    };
+
+    const addContinuousWallMesh = (
+      parent: THREE.Group,
+      run: ContinuousWallRun,
+      yBase = 0,
+      wallTopY = WALL_HEIGHT,
+      mat: THREE.Material = wallMat,
+      floorRoofTris: RoofTri3D[] = []
+    ) => {
+      const L = run.length;
+      if (L < 0.05) return;
+      const topProfile = computeWallTopProfile(
+        floorRoofTris,
+        run.x1,
+        run.y1,
+        run.x2,
+        run.y2,
+        yBase,
+        wallTopY
+      );
+      const availH = Math.max(0.3, wallTopY - yBase);
+      const baseDoorH = Math.min(yBase + 2.1, wallTopY - Math.min(0.25, availH * 0.16));
+      const shape = new THREE.Shape();
+
+      const validDoors = run.doors
+        .map(([ds, de]) => ({
+          ds,
+          de,
+          h: Math.min(baseDoorH, minTopYInSpan(topProfile, ds, de) - 0.06),
+        }))
+        .filter((d) => d.h > yBase + 0.35);
+
+      const firstStartsAtZero = validDoors.length > 0 && validDoors[0].ds <= 0.02;
+      let endsAtL = false;
+
+      if (firstStartsAtZero) {
+        shape.moveTo(0, validDoors[0].h);
+      } else {
+        shape.moveTo(0, yBase);
+      }
+
+      validDoors.forEach(({ ds, de, h: doorH }, idx) => {
+        const reachesEnd = de >= L - 0.02;
+        if (idx === 0 && firstStartsAtZero) {
+          if (reachesEnd) {
+            shape.lineTo(L, doorH);
+            endsAtL = true;
+          } else {
+            shape.lineTo(de, doorH);
+            shape.lineTo(de, yBase);
+          }
+        } else {
+          shape.lineTo(ds, yBase);
+          shape.lineTo(ds, doorH);
+          if (reachesEnd) {
+            shape.lineTo(L, doorH);
+            endsAtL = true;
+          } else {
+            shape.lineTo(de, doorH);
+            shape.lineTo(de, yBase);
+          }
+        }
+      });
+
+      if (!endsAtL) shape.lineTo(L, yBase);
+      for (let i = topProfile.length - 1; i >= 0; i--) {
+        shape.lineTo(topProfile[i].s, topProfile[i].y);
+      }
+      shape.closePath();
+
+      const winSill = yBase + Math.min(0.9, availH * 0.32);
+      const winHead = Math.min(
+        wallTopY - Math.min(0.18, availH * 0.12),
+        yBase + Math.min(2.3, availH * 0.86)
+      );
+      run.windows.forEach(([ws, we]) => {
+        const s = Math.max(0.02, ws);
+        const e = Math.min(L - 0.02, we);
+        const clippedHead = Math.min(winHead, minTopYInSpan(topProfile, s, e) - 0.08);
+        if (e - s > 0.05 && clippedHead - winSill > 0.15) {
+          const hole = new THREE.Path();
+          hole.moveTo(s, winSill);
+          hole.lineTo(e, winSill);
+          hole.lineTo(e, clippedHead);
+          hole.lineTo(s, clippedHead);
+          hole.closePath();
+          shape.holes.push(hole);
+        }
+      });
+
+      const thickness = 0.15;
+      const geo = new THREE.ExtrudeGeometry(shape, { depth: thickness, bevelEnabled: false });
+      geo.translate(-L / 2, 0, -thickness / 2);
+
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set((run.x1 + run.x2) / 2, 0, (run.y1 + run.y2) / 2);
+      mesh.rotation.y = -Math.atan2(run.y2 - run.y1, run.x2 - run.x1);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      parent.add(mesh);
+
+      if (topProfile.length === 2 && Math.abs(topProfile[0].y - topProfile[1].y) < 0.01) {
+        addSegmentBox(parent, run.x1, run.y1, run.x2, run.y2, 0.04, 0.16, topProfile[0].y, wallTrimMat, false);
+      } else {
+        const ux = run.x2 - run.x1;
+        const uz = run.y2 - run.y1;
+        for (let i = 0; i < topProfile.length - 1; i++) {
+          const a = topProfile[i];
+          const b = topProfile[i + 1];
+          if (b.s - a.s < 0.02) continue;
+          const fA = a.s / L;
+          const fB = b.s / L;
+          addBeam3DWithMat(
+            parent,
+            [run.x1 + ux * fA, a.y, run.y1 + uz * fA],
+            [run.x1 + ux * fB, b.y, run.y1 + uz * fB],
+            0.16,
+            0.04,
+            wallTrimMat
+          );
+        }
+      }
+    };
+
+    const addBeam3D = (
+      parent: THREE.Group,
+      p1: [number, number, number],
+      p2: [number, number, number],
+      size = 0.055
+    ) => {
+      const v1 = new THREE.Vector3(...p1);
+      const v2 = new THREE.Vector3(...p2);
+      const dist = v1.distanceTo(v2);
+      if (dist < 0.02) return;
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(size, size, dist), goldMat);
+      beam.position.copy(v1).add(v2).multiplyScalar(0.5);
+      beam.lookAt(v2);
+      parent.add(beam);
+    };
+
+    const floorIdToIndex = new Map<string, FloorLevel>();
+    floorLayers.forEach((fl, idx) => {
+      floorIdToIndex.set(fl.id, idx);
+    });
+
+    const renderStairFlights = (
+      parent: THREE.Group,
+      st: CadStaircase,
+      isBalustradeOnly: boolean,
+      leaveTopOpen: boolean,
+      yStart = 0,
+      yEnd = STORY_HEIGHT
+    ) => {
+      const isVertical = st.direction === 'up_north' || st.direction === 'up_south';
+      const runLength = isVertical ? st.h : st.w;
+      const width = isVertical ? st.w : st.h;
+
+      if (isBalustradeOnly) {
+        const railH = 0.92;
+        if (!(leaveTopOpen && st.direction === 'up_north')) {
+          addSegmentBox(parent, st.x, st.y, st.x + st.w, st.y, railH, 0.05, railH / 2, glassMat, false);
+          addSegmentBox(parent, st.x, st.y, st.x + st.w, st.y, 0.04, 0.07, railH, goldMat, false);
+        }
+        if (!(leaveTopOpen && st.direction === 'up_south')) {
+          addSegmentBox(parent, st.x, st.y + st.h, st.x + st.w, st.y + st.h, railH, 0.05, railH / 2, glassMat, false);
+          addSegmentBox(parent, st.x, st.y + st.h, st.x + st.w, st.y + st.h, 0.04, 0.07, railH, goldMat, false);
+        }
+        if (!(leaveTopOpen && st.direction === 'up_west')) {
+          addSegmentBox(parent, st.x, st.y, st.x, st.y + st.h, railH, 0.05, railH / 2, glassMat, false);
+          addSegmentBox(parent, st.x, st.y, st.x, st.y + st.h, 0.04, 0.07, railH, goldMat, false);
+        }
+        if (!(leaveTopOpen && st.direction === 'up_east')) {
+          addSegmentBox(parent, st.x + st.w, st.y, st.x + st.w, st.y + st.h, railH, 0.05, railH / 2, glassMat, false);
+          addSegmentBox(parent, st.x + st.w, st.y, st.x + st.w, st.y + st.h, 0.04, 0.07, railH, goldMat, false);
+        }
+        return;
+      }
+
+      const riseSpan = Math.max(0.15, yEnd - yStart);
+      const steps = Math.max(3, Math.min(Math.round(runLength * 3.5), Math.max(3, Math.round(riseSpan / 0.17))));
+      const treadDepth = (runLength / steps) * 0.88;
+      const treadThickness = 0.08;
+
+      for (let i = 0; i < steps; i++) {
+        const frac = (i + 0.5) / steps;
+        const stepY = yStart + (i + 1) * (riseSpan / (steps + 0.4));
+
+        let cx = st.x + st.w / 2;
+        let cz = st.y + st.h / 2;
+        let boxW = width * 0.92;
+        let boxD = treadDepth;
+
+        if (st.direction === 'up_north') {
+          cz = st.y + st.h - frac * st.h;
+        } else if (st.direction === 'up_south') {
+          cz = st.y + frac * st.h;
+        } else if (st.direction === 'up_west') {
+          cx = st.x + st.w - frac * st.w;
+          boxW = treadDepth;
+          boxD = width * 0.92;
+        } else if (st.direction === 'up_east') {
+          cx = st.x + frac * st.w;
+          boxW = treadDepth;
+          boxD = width * 0.92;
+        }
+
+        const tread = new THREE.Mesh(
+          new THREE.BoxGeometry(boxW, treadThickness, boxD),
+          woodMat
+        );
+        tread.position.set(cx, stepY, cz);
+        tread.castShadow = true;
+        tread.receiveShadow = true;
+        parent.add(tread);
+      }
+
+      const lowS = yStart;
+      const highS = Math.max(yStart + 0.1, yEnd - 0.08);
+      if (isVertical) {
+        addBeam3D(
+          parent,
+          [st.x + 0.04, st.direction === 'up_north' ? highS : lowS, st.y],
+          [st.x + 0.04, st.direction === 'up_north' ? lowS : highS, st.y + st.h],
+          0.035
+        );
+        addBeam3D(
+          parent,
+          [st.x + st.w - 0.04, st.direction === 'up_north' ? highS : lowS, st.y],
+          [st.x + st.w - 0.04, st.direction === 'up_north' ? lowS : highS, st.y + st.h],
+          0.035
+        );
+      } else {
+        addBeam3D(
+          parent,
+          [st.x, st.direction === 'up_west' ? highS : lowS, st.y + 0.04],
+          [st.x + st.w, st.direction === 'up_west' ? lowS : highS, st.y + 0.04],
+          0.035
+        );
+        addBeam3D(
+          parent,
+          [st.x, st.direction === 'up_west' ? highS : lowS, st.y + st.h - 0.04],
+          [st.x + st.w, st.direction === 'up_west' ? lowS : highS, st.y + st.h - 0.04],
+          0.035
+        );
+      }
+    };
+
+    const roofLayers = cadBlueprint.layers
+      .filter((l) => l.kind === 'roof')
+      .sort((a, b) => (a.roofOrder ?? 1) - (b.roofOrder ?? 1));
+    const floorHasContent = floorLayers.map((fl) => {
+      const hasGeom =
+        cadBlueprint.walls.some((w) => w.layerId === fl.id) ||
+        cadBlueprint.windows.some((w) => w.layerId === fl.id) ||
+        cadBlueprint.doors.some((d) => d.layerId === fl.id) ||
+        cadBlueprint.glassWalls.some((g) => g.layerId === fl.id) ||
+        cadBlueprint.balconyEdges.some((b) => b.layerId === fl.id) ||
+        (cadBlueprint.balconies || []).some((b) => b.layerId === fl.id) ||
+        (cadBlueprint.floorSlabs || []).some((s) => s.layerId === fl.id) ||
+        cadBlueprint.staircases.some((s) => s.layerId === fl.id) ||
+        (cadBlueprint.poles || []).some((p) => p.layerId === fl.id) ||
+        (cadBlueprint.fences || []).some((f) => f.layerId === fl.id);
+      const hasRoofs = roofLayers.some(
+        (rl) =>
+          rl.parentFloorId === fl.id &&
+          (cadBlueprint.roof.edgesAndRidges.some((e) => e.layerId === rl.id) ||
+            (cadBlueprint.roof.slopes || []).some((r) => r.layerId === rl.id))
+      );
+      return hasGeom || hasRoofs;
+    });
+    const topFloorIdx = Math.max(0, floorHasContent.lastIndexOf(true));
+
+    interface PreparedRoofLayer {
+      parentIdx: number;
+      order: number;
+      mat: THREE.Material;
+      geometries: Float32Array[];
+      beams: Array<{ seg: [number, number, number, number, number, number]; thickness: number }>;
+    }
+    const preparedRoofs: PreparedRoofLayer[] = [];
+    const allWorldRoofTris: RoofTri3D[] = [];
+
+    roofLayers.forEach((rl) => {
+      const parentIdx = floorIdToIndex.get(rl.parentFloorId || '') ?? topFloorIdx;
+      const order = rl.roofOrder ?? 1;
+      const edges = cadBlueprint.roof.edgesAndRidges.filter((e) => e.layerId === rl.id);
+      const hps = cadBlueprint.roof.heightPoints.filter((hp) => hp.layerId === rl.id);
+      const slopeRects = (cadBlueprint.roof.slopes || []).filter((r) => r.layerId === rl.id);
+      if (edges.length === 0 && slopeRects.length === 0) return;
+
+      const siblingCount = roofLayers.filter(
+        (x) => (floorIdToIndex.get(x.parentFloorId || '') ?? topFloorIdx) === parentIdx
+      ).length;
+      const hasUpperFloorAbove = floorHasContent.slice(parentIdx + 1).some(Boolean);
+
+      let lowY = 2.65;
+      let highY = 3.25;
+      if (hasUpperFloorAbove && order === 1) {
+        lowY = 2.35;
+        highY = 2.95;
+      } else if (order === 1) {
+        lowY = 2.65;
+        highY = 3.35 + (siblingCount === 1 ? 1.5 : 0);
+      } else if (order === 2) {
+        lowY = 3.15;
+        highY = 4.05;
+      } else {
+        lowY = 3.55 + (order - 3) * 0.6;
+        highY = 5.65 + (order - 3) * 0.9;
+      }
+
+      const item: PreparedRoofLayer = {
+        parentIdx,
+        order,
+        mat: roofMaterials[Math.min(order - 1, roofMaterials.length - 1)],
+        geometries: [],
+        beams: [],
+      };
+      const parentWorldY = parentIdx * STORY_HEIGHT;
+
+      if (edges.length > 0) {
+        const { positions, ridgeBeams } = buildRoofLayerGeometry(edges, hps, lowY, highY);
+        if (positions.length > 0) {
+          item.geometries.push(positions);
+          allWorldRoofTris.push(...extractRoofTriangles(positions, parentIdx, parentWorldY));
+        }
+        ridgeBeams.forEach((seg) => {
+          item.beams.push({ seg, thickness: order >= 3 ? 0.06 : 0.045 });
+        });
+      }
+
+      slopeRects.forEach((sr) => {
+        const rEdges: CadLineSegment[] = [
+          { id: `${sr.id}-1`, layerId: rl.id, kind: 'roof_ridge', x1: sr.x, y1: sr.y, x2: sr.x + sr.w, y2: sr.y },
+          { id: `${sr.id}-2`, layerId: rl.id, kind: 'roof_ridge', x1: sr.x + sr.w, y1: sr.y, x2: sr.x + sr.w, y2: sr.y + sr.h },
+          { id: `${sr.id}-3`, layerId: rl.id, kind: 'roof_ridge', x1: sr.x + sr.w, y1: sr.y + sr.h, x2: sr.x, y2: sr.y + sr.h },
+          { id: `${sr.id}-4`, layerId: rl.id, kind: 'roof_ridge', x1: sr.x, y1: sr.y + sr.h, x2: sr.x, y2: sr.y },
+        ];
+        const autoHps =
+          hps.length > 0
+            ? hps
+            : [
+                { id: `${sr.id}-c`, layerId: rl.id, x: sr.x + sr.w / 2, y: sr.y + sr.h / 2, level: 1 },
+                { id: `${sr.id}-p1`, layerId: rl.id, x: sr.x, y: sr.y, level: 2 },
+                { id: `${sr.id}-p2`, layerId: rl.id, x: sr.x + sr.w, y: sr.y, level: 2 },
+                { id: `${sr.id}-p3`, layerId: rl.id, x: sr.x + sr.w, y: sr.y + sr.h, level: 2 },
+                { id: `${sr.id}-p4`, layerId: rl.id, x: sr.x, y: sr.y + sr.h, level: 2 },
+              ];
+        const { positions, ridgeBeams } = buildRoofLayerGeometry(rEdges, autoHps, lowY, highY);
+        if (positions.length > 0) {
+          item.geometries.push(positions);
+          allWorldRoofTris.push(...extractRoofTriangles(positions, parentIdx, parentWorldY));
+        }
+        ridgeBeams.forEach((seg) => item.beams.push({ seg, thickness: 0.05 }));
+      });
+
+      preparedRoofs.push(item);
+    });
+
+    // Lowered split-level slabs on upper floors act as ceilings clipping any walls below them
+    floorSplitZonesList.forEach((zones, uIdx) => {
+      if (uIdx === 0) return;
+      zones.forEach((sz) => {
+        if (sz.floorOffsetY < -0.02) {
+          const worldUnderside = uIdx * STORY_HEIGHT + sz.floorOffsetY - SLAB_THICKNESS;
+          [...sz.interior, ...sz.outdoor].forEach((slab) => {
+            allWorldRoofTris.push(...extractSlabCeilingTriangles(THREE, slab, worldUnderside));
+          });
+        }
+      });
+    });
+
+    floorLayers.forEach((layer, floorIndex) => {
+      const group = new THREE.Group();
+      group.position.set(0, floorIndex * STORY_HEIGHT, 0);
+      scene.add(group);
+      floorGroupsRef.current.push(group);
+
+      const floorRoofTris = getRoofTrianglesForFloor(
+        allWorldRoofTris,
+        floorIndex,
+        STORY_HEIGHT,
+        WALL_HEIGHT
+      );
+
+      const layerWalls = cadBlueprint.walls.filter((w) => w.layerId === layer.id);
+      const layerWindows = cadBlueprint.windows.filter((w) => w.layerId === layer.id);
+      const layerDoors = cadBlueprint.doors.filter((d) => d.layerId === layer.id);
+      const layerGlass = cadBlueprint.glassWalls.filter((g) => g.layerId === layer.id);
+
+      const solidWallParts = layerWalls.flatMap((w) =>
+        splitWallByOpenings(w, [...layerDoors, ...layerGlass])
+      );
+      const floorBlockers: LightSeg2D[] = [
+        ...solidWallParts.map((s) => ({ ...s, transmission: 0 })),
+        ...layerDoors.map((d) => ({ x1: d.x1, y1: d.y1, x2: d.x2, y2: d.y2, transmission: 0.06 })),
+        ...layerGlass.map((g) => ({ x1: g.x1, y1: g.y1, x2: g.x2, y2: g.y2, transmission: 0.42 })),
+      ];
+      const lmHandle = createFloorLightmap(THREE, bounds, floorBlockers, 96);
+      floorLightmapsRef.current.push(lmHandle);
+
+      const lFloorMat = patchMaterialWithFloorLightmap(floorMat.clone(), lmHandle.texture, lmHandle.boundsVec4, 0);
+      const lBalconyMat = patchMaterialWithFloorLightmap(balconyMat.clone(), lmHandle.texture, lmHandle.boundsVec4, 0);
+      const lWoodMat = patchMaterialWithFloorLightmap(woodMat.clone(), lmHandle.texture, lmHandle.boundsVec4, 0);
+      const lWallMat = patchMaterialWithFloorLightmap(wallMat.clone(), lmHandle.texture, lmHandle.boundsVec4, 0.09);
+
+      // 1. Slabs (Interior + Outdoor/Balconies + Split-Level Retaining Risers)
+      const splitZones = floorSplitZonesList[floorIndex] || [];
+      const layerFloorZones = (cadBlueprint.floorZones || []).filter((z) => z.layerId === layer.id);
+      const footprintSlabs = splitZones.flatMap((sz) => [...sz.interior, ...sz.outdoor]);
+
+      splitZones.forEach((sz) => {
+        sz.interior.forEach((slab) =>
+          addSlab(group, slab, lFloorMat, SLAB_THICKNESS, sz.floorOffsetY)
+        );
+        sz.outdoor.forEach((slab) =>
+          addSlab(group, slab, lBalconyMat, 0.13, sz.floorOffsetY - 0.01)
+        );
+        sz.risers.forEach((rs) => {
+          const riserH = rs.yTop - rs.yBottom;
+          if (riserH > 0.02) {
+            addSegmentBox(
+              group,
+              rs.x1,
+              rs.y1,
+              rs.x2,
+              rs.y2,
+              riserH,
+              0.16,
+              rs.yBottom + riserH / 2,
+              lBalconyMat,
+              true
+            );
+          }
+        });
+      });
+
+      if (layer.id === 'ground' && cadBlueprint.walls.some((w) => w.id === 'line-1798113030176-19-iewl')) {
+        const porchCols: Array<[number, number, number]> = [
+          [-5.35, -11.1, 2.35],
+          [-0.9, -11.1, 2.35],
+          [3.6, -11.1, 2.35],
+          [-5.35, -6.35, 2.62],
+          [-5.35, -2.9, 2.62],
+        ];
+        porchCols.forEach(([cx, cz, ch]) => {
+          const col = new THREE.Mesh(new THREE.BoxGeometry(0.16, ch, 0.16), goldMat);
+          col.position.set(cx, ch / 2, cz);
+          col.castShadow = true;
+          group.add(col);
+        });
+      }
+
+      // Hit Plane for Installer Mode click-to-place
+      const hitPlane = new THREE.Mesh(
+        new THREE.PlaneGeometry(plinthW + 6, plinthD + 6),
+        new THREE.MeshBasicMaterial({ visible: false })
+      );
+      hitPlane.rotation.x = -Math.PI / 2;
+      hitPlane.position.set(bounds.cx, 0.08, bounds.cz);
+      hitPlane.userData = { floorHit: floorIndex };
+      group.add(hitPlane);
+      floorHitPlanesRef.current.push(hitPlane);
+
+      // 2. Unified Continuous Walls (zero seams + automatic split-level & roof clipping heights)
+      const rawRuns = buildContinuousWallRuns(layerWalls, layerWindows, layerDoors, layerGlass, 0.15);
+      splitWallRunsByFloorZones(rawRuns, layerFloorZones, footprintSlabs, WALL_HEIGHT).forEach((seg) => {
+        addContinuousWallMesh(group, seg.run, seg.yBase, seg.wallTopY, lWallMat, floorRoofTris);
+      });
+
+      // 3. Windows
+      layerWindows.forEach((win) => {
+        const yBase = getMinFloorOffsetForSegment(
+          layerFloorZones,
+          footprintSlabs,
+          win.x1,
+          win.y1,
+          win.x2,
+          win.y2,
+          WALL_HEIGHT
+        );
+        const wLen = Math.hypot(win.x2 - win.x1, win.y2 - win.y1);
+        const roofCap = minTopYInSpan(
+          computeWallTopProfile(floorRoofTris, win.x1, win.y1, win.x2, win.y2, yBase, WALL_HEIGHT),
+          0,
+          wLen
+        );
+        const availH = Math.max(0.3, WALL_HEIGHT - yBase);
+        const winSill = yBase + Math.min(0.9, availH * 0.32);
+        const winHead = Math.min(
+          roofCap - 0.08,
+          WALL_HEIGHT - Math.min(0.18, availH * 0.12),
+          yBase + Math.min(2.3, availH * 0.86)
+        );
+        if (winHead - winSill > 0.15) {
+          const winH = winHead - winSill;
+          addSegmentBox(group, win.x1, win.y1, win.x2, win.y2, winH, 0.06, winSill + winH / 2, glassMat, false);
+          addSegmentBox(group, win.x1, win.y1, win.x2, win.y2, 0.04, 0.17, winSill + 0.01, goldMat, false);
+          addSegmentBox(group, win.x1, win.y1, win.x2, win.y2, 0.04, 0.17, winHead - 0.01, goldMat, false);
+        }
+      });
+
+      // 4. Doors
+      layerDoors.forEach((door) => {
+        const yBase = getMinFloorOffsetForSegment(
+          layerFloorZones,
+          footprintSlabs,
+          door.x1,
+          door.y1,
+          door.x2,
+          door.y2,
+          WALL_HEIGHT
+        );
+        const dLen = Math.hypot(door.x2 - door.x1, door.y2 - door.y1);
+        const roofCap = minTopYInSpan(
+          computeWallTopProfile(floorRoofTris, door.x1, door.y1, door.x2, door.y2, yBase, WALL_HEIGHT),
+          0,
+          dLen
+        );
+        const availH = Math.max(0.3, WALL_HEIGHT - yBase);
+        const doorH = Math.max(
+          0.45,
+          Math.min(2.1, availH - Math.min(0.25, availH * 0.16), roofCap - 0.06 - yBase)
+        );
+        addSegmentBox(group, door.x1, door.y1, door.x2, door.y2, 0.05, 0.17, yBase + doorH, goldMat, false);
+
+        const dx = door.x2 - door.x1;
+        const dy = door.y2 - door.y1;
+        const doorWidth = Math.hypot(dx, dy);
+        if (doorWidth > 0.1) {
+          const hx = door.hingeSide === 'end' ? door.x2 : door.x1;
+          const hy = door.hingeSide === 'end' ? door.y2 : door.y1;
+          const baseAngle = -Math.atan2(
+            door.hingeSide === 'end' ? -dy : dy,
+            door.hingeSide === 'end' ? -dx : dx
+          );
+          const pivot = new THREE.Group();
+          pivot.position.set(hx, yBase, hy);
+          // Three.js rotation.y rotates +X toward -Z, opposite to 2D Y-down CW angles
+          pivot.rotation.y = baseAngle - (door.swingDir || 1) * (Math.PI / 4);
+
+          const leafH = Math.max(0.4, doorH - 0.04);
+          const leaf = new THREE.Mesh(new THREE.BoxGeometry(doorWidth * 0.94, leafH, 0.05), lWoodMat);
+          leaf.position.set((doorWidth * 0.94) / 2, leafH / 2, 0);
+          leaf.castShadow = true;
+          pivot.add(leaf);
+
+          const handle = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.04, 0.09), goldMat);
+          handle.position.set(doorWidth * 0.82, Math.min(1.0, doorH * 0.48), 0);
+          pivot.add(handle);
+
+          group.add(pivot);
+        }
+      });
+
+      // 5. Glass Walls
+      cadBlueprint.glassWalls
+        .filter((g) => g.layerId === layer.id)
+        .forEach((gw) => {
+          const yBase = getMinFloorOffsetForSegment(
+            layerFloorZones,
+            footprintSlabs,
+            gw.x1,
+            gw.y1,
+            gw.x2,
+            gw.y2,
+            WALL_HEIGHT
+          );
+          const gwLen = Math.hypot(gw.x2 - gw.x1, gw.y2 - gw.y1);
+          const gwProfile = computeWallTopProfile(
+            floorRoofTris,
+            gw.x1,
+            gw.y1,
+            gw.x2,
+            gw.y2,
+            yBase,
+            WALL_HEIGHT
+          );
+          if (gwLen > 0.05 && gwProfile.some((p) => p.y < WALL_HEIGHT - 0.01)) {
+            const shape = new THREE.Shape();
+            shape.moveTo(0, yBase);
+            shape.lineTo(gwLen, yBase);
+            for (let i = gwProfile.length - 1; i >= 0; i--) {
+              shape.lineTo(gwProfile[i].s, gwProfile[i].y);
+            }
+            shape.closePath();
+            const gGeo = new THREE.ExtrudeGeometry(shape, { depth: 0.06, bevelEnabled: false });
+            gGeo.translate(-gwLen / 2, 0, -0.03);
+            const gMesh = new THREE.Mesh(gGeo, glassMat);
+            gMesh.position.set((gw.x1 + gw.x2) / 2, 0, (gw.y1 + gw.y2) / 2);
+            gMesh.rotation.y = -Math.atan2(gw.y2 - gw.y1, gw.x2 - gw.x1);
+            group.add(gMesh);
+            addSegmentBox(group, gw.x1, gw.y1, gw.x2, gw.y2, 0.05, 0.12, yBase + 0.025, goldMat, false);
+            const ux = gw.x2 - gw.x1;
+            const uz = gw.y2 - gw.y1;
+            for (let i = 0; i < gwProfile.length - 1; i++) {
+              const a = gwProfile[i];
+              const b = gwProfile[i + 1];
+              if (b.s - a.s < 0.02) continue;
+              const fA = a.s / gwLen;
+              const fB = b.s / gwLen;
+              addBeam3DWithMat(
+                group,
+                [gw.x1 + ux * fA, a.y, gw.y1 + uz * fA],
+                [gw.x1 + ux * fB, b.y, gw.y1 + uz * fB],
+                0.12,
+                0.05,
+                goldMat
+              );
+            }
+          } else {
+            const gwH = Math.max(0.3, WALL_HEIGHT - yBase);
+            addSegmentBox(group, gw.x1, gw.y1, gw.x2, gw.y2, gwH, 0.06, yBase + gwH / 2, glassMat, false);
+            addSegmentBox(group, gw.x1, gw.y1, gw.x2, gw.y2, 0.05, 0.12, yBase + 0.025, goldMat, false);
+            addSegmentBox(group, gw.x1, gw.y1, gw.x2, gw.y2, 0.05, 0.12, WALL_HEIGHT, goldMat, false);
+          }
+        });
+
+      // 6. Balcony Edges (merged continuous runs)
+      mergeCollinearSegments(cadBlueprint.balconyEdges.filter((b) => b.layerId === layer.id)).forEach((be) => {
+        const yBase = getMinFloorOffsetForSegment(
+          layerFloorZones,
+          footprintSlabs,
+          be.x1,
+          be.y1,
+          be.x2,
+          be.y2,
+          WALL_HEIGHT
+        );
+        const railH = 0.95;
+        addSegmentBox(group, be.x1, be.y1, be.x2, be.y2, railH, 0.05, yBase + railH / 2, glassMat, false);
+        addSegmentBox(group, be.x1, be.y1, be.x2, be.y2, 0.045, 0.08, yBase + railH, goldMat, false);
+        const post1 = new THREE.Mesh(new THREE.BoxGeometry(0.06, railH + 0.02, 0.06), goldMat);
+        post1.position.set(be.x1, yBase + railH / 2, be.y1);
+        group.add(post1);
+        const post2 = new THREE.Mesh(new THREE.BoxGeometry(0.06, railH + 0.02, 0.06), goldMat);
+        post2.position.set(be.x2, yBase + railH / 2, be.y2);
+        group.add(post2);
+      });
+
+      // 7. Fences (slatted architectural boundary fence)
+      (cadBlueprint.fences || [])
+        .filter((f) => f.layerId === layer.id)
+        .forEach((fe) => {
+          const yBase = getMinFloorOffsetForSegment(
+            layerFloorZones,
+            footprintSlabs,
+            fe.x1,
+            fe.y1,
+            fe.x2,
+            fe.y2,
+            WALL_HEIGHT
+          );
+          const fh = 1.35;
+          for (let rail = 0.35; rail <= 1.25; rail += 0.3) {
+            addSegmentBox(group, fe.x1, fe.y1, fe.x2, fe.y2, 0.08, 0.05, yBase + rail, fenceMat, true);
+          }
+          const len = Math.hypot(fe.x2 - fe.x1, fe.y2 - fe.y1);
+          const count = Math.max(1, Math.round(len / 2.0));
+          for (let k = 0; k <= count; k++) {
+            const t = k / count;
+            const post = new THREE.Mesh(new THREE.BoxGeometry(0.09, fh, 0.09), goldMat);
+            post.position.set(fe.x1 + (fe.x2 - fe.x1) * t, yBase + fh / 2, fe.y1 + (fe.y2 - fe.y1) * t);
+            post.castShadow = true;
+            group.add(post);
+          }
+        });
+
+      // 8. Poles (round cylinders & square architectural pillars)
+      (cadBlueprint.poles || [])
+        .filter((p) => p.layerId === layer.id)
+        .forEach((pole) => {
+          const yBase = getFloorOffsetAtPoint(layerFloorZones, pole.x, pole.y, WALL_HEIGHT);
+          const roofCeiling = getRoofCeilingAtXZ(floorRoofTris, pole.x, pole.y, yBase, WALL_HEIGHT);
+          const poleTopY = roofCeiling !== null ? Math.min(WALL_HEIGHT, roofCeiling - 0.025) : WALL_HEIGHT;
+          const poleH = Math.max(0.25, poleTopY - yBase);
+          const size = pole.size ?? (pole.radius ? pole.radius * 2 : 0.25);
+          const mesh =
+            pole.shape === 'round'
+              ? new THREE.Mesh(
+                  new THREE.CylinderGeometry(size / 2, size / 2, poleH, 20),
+                  goldMat
+                )
+              : new THREE.Mesh(new THREE.BoxGeometry(size, poleH, size), goldMat);
+          mesh.position.set(pole.x, yBase + poleH / 2, pole.y);
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          group.add(mesh);
+        });
+    });
+
+    // 9. Linked & Unlinked Staircases, Intermediate Landings & Stairwell Balustrades
+    const stairPlans = resolveStaircasePlans(cadBlueprint, STORY_HEIGHT);
+    stairPlans.flights.forEach((f) => {
+      const parent = floorGroupsRef.current[f.floorIndex];
+      if (parent) renderStairFlights(parent, f.rect, false, false, f.yStart, f.yEnd);
+    });
+    stairPlans.landings.forEach((ld) => {
+      const parent = floorGroupsRef.current[ld.floorIndex];
+      if (!parent) return;
+      const landingMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(ld.w, 0.12, ld.h),
+        woodMat
+      );
+      landingMesh.position.set(ld.x + ld.w / 2, ld.elevationY, ld.y + ld.h / 2);
+      landingMesh.castShadow = true;
+      landingMesh.receiveShadow = true;
+      parent.add(landingMesh);
+    });
+    stairPlans.balustrades.forEach((b) => {
+      const parent = floorGroupsRef.current[b.floorIndex];
+      if (parent) renderStairFlights(parent, b.rect, true, true);
+    });
+
+    // 10. Stacked Roof Sub-Layers (solid thickened architectural slabs)
+    preparedRoofs.forEach((item) => {
+      const roofGroup = new THREE.Group();
+      roofGroup.position.set(0, item.parentIdx * STORY_HEIGHT, 0);
+      item.geometries.forEach((positions) => {
+        const solid = thickenRoofPositions(positions, 0.095);
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(solid.positions, 3));
+        geo.setAttribute('uv', new THREE.BufferAttribute(solid.uvs, 2));
+        geo.computeVertexNormals();
+        const roofMesh = new THREE.Mesh(geo, item.mat);
+        roofMesh.castShadow = true;
+        roofMesh.receiveShadow = true;
+        roofGroup.add(roofMesh);
+      });
+      item.beams.forEach(({ seg: [x1, y1, z1, x2, y2, z2], thickness }) => {
+        addBeam3D(roofGroup, [x1, y1, z1], [x2, y2, z2], Math.max(0.055, thickness));
+      });
+      scene.add(roofGroup);
+      roofLayersRef.current.push({
+        group: roofGroup,
+        parentFloorIndex: item.parentIdx,
+        roofOrder: item.order,
+      });
+    });
+
+    // ================= RAYCASTER =================
+    const raycaster = new THREE.Raycaster();
+    const pointerDownPos = { x: 0, y: 0 };
+
+    const onPointerDown = (e: PointerEvent) => {
+      pointerDownPos.x = e.clientX;
+      pointerDownPos.y = e.clientY;
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      const dx = e.clientX - pointerDownPos.x;
+      const dy = e.clientY - pointerDownPos.y;
+      if (Math.hypot(dx, dy) > 8) return;
+
+      const rect = renderer.domElement.getBoundingClientRect();
+      const mouse = new THREE.Vector2(
+        ((e.clientX - rect.left) / rect.width) * 2 - 1,
+        -((e.clientY - rect.top) / rect.height) * 2 + 1
+      );
+
+      raycaster.setFromCamera(mouse, camera);
+
+      const {
+        installerMode: isInstaller,
+        activeInstallFloor: targetFloor,
+        onPlaceDevice: placeCb,
+        onToggleDevice: toggleCb,
+        onSelectDevice: selectCb,
+      } = propsRef.current;
+
+      const clickableObjects: THREE.Object3D[] = [];
+      deviceVisualsRef.current.forEach((v) => clickableObjects.push(v.group));
+      const hits = raycaster.intersectObjects(clickableObjects, true);
+
+      if (hits.length > 0) {
+        let obj: THREE.Object3D | null = hits[0].object;
+        while (obj && !obj.userData.deviceId) {
+          obj = obj.parent;
+        }
+        if (obj?.userData.deviceId) {
+          const id = obj.userData.deviceId as string;
+          selectCb(id);
+          if (!isInstaller) toggleCb(id);
+          return;
+        }
+      }
+
+      if (isInstaller && placeCb) {
+        const floorHits = raycaster.intersectObjects(floorHitPlanesRef.current, false);
+        const matchingHit = floorHits.find((h) => h.object.userData.floorHit === targetFloor);
+        if (matchingHit) {
+          const pt = matchingHit.point;
+          placeCb(targetFloor, Number(pt.x.toFixed(2)), Number(pt.z.toFixed(2)));
+        }
+      }
+    };
+
+    renderer.domElement.addEventListener('pointerdown', onPointerDown);
+    renderer.domElement.addEventListener('pointerup', onPointerUp);
+
+    // ================= ANIMATION LOOP =================
+    let animId = 0;
+    const clock = new THREE.Clock();
+
+    const getIsolatedFloorIndex = (vm: ViewMode): number | null => {
+      if (vm === 'ground') return 0;
+      if (vm === 'floor1') return 1;
+      if (vm === 'floor2') return 2;
+      if (vm.startsWith('floor:')) {
+        const parsed = Number(vm.slice(6));
+        return Number.isFinite(parsed) ? parsed : null;
+      }
+      return null;
+    };
+
+    const animate = () => {
+      animId = requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05);
+      const elapsed = clock.getElapsedTime();
+      const { viewMode: vm, timeOfDay: tod, autoRotate: ar, devices: devs, selectedDeviceId: selId } =
+        propsRef.current;
+
+      const isDay = tod === 'day';
+      if (scene.background instanceof THREE.Color) {
+        scene.background.lerp(isDay ? dayBg : nightBg, 0.08);
+      }
+      if (scene.fog instanceof THREE.FogExp2) {
+        scene.fog.color.lerp(isDay ? dayBg : nightBg, 0.08);
+      }
+      garden.updateTimeOfDay(isDay);
+      hemiLight.color.lerp(isDay ? dayHemiSky : nightHemiSky, 0.08);
+      hemiLight.groundColor.lerp(isDay ? dayHemiGround : nightHemiGround, 0.08);
+      hemiLight.intensity = THREE.MathUtils.lerp(hemiLight.intensity, isDay ? 0.95 : 0.2, 0.08);
+      dirLight.color.lerp(isDay ? daySun : nightSun, 0.08);
+      dirLight.intensity = THREE.MathUtils.lerp(dirLight.intensity, isDay ? 1.85 : 0.2, 0.08);
+      rimLight.intensity = THREE.MathUtils.lerp(rimLight.intensity, isDay ? 0.42 : 0.16, 0.08);
+      scene.environmentIntensity = THREE.MathUtils.lerp(scene.environmentIntensity, isDay ? 0.62 : 0.14, 0.08);
+
+      controls.autoRotate = ar;
+      controls.autoRotateSpeed = 0.7;
+      controls.update();
+
+      const isoIdx = getIsolatedFloorIndex(vm);
+      const targetYs = floorGroupsRef.current.map((_, idx) =>
+        vm === 'exploded' ? idx * 4.4 : idx * STORY_HEIGHT
+      );
+
+      floorGroupsRef.current.forEach((fg, idx) => {
+        fg.position.y = THREE.MathUtils.lerp(fg.position.y, targetYs[idx] ?? idx * STORY_HEIGHT, 0.09);
+        fg.visible = isoIdx === null || idx === isoIdx;
+      });
+
+      const showRoofs = vm === 'all' || vm === 'exploded';
+      roofLayersRef.current.forEach((rl) => {
+        const parentTargetY = targetYs[rl.parentFloorIndex] ?? 0;
+        const explodeLift =
+          vm === 'exploded'
+            ? rl.parentFloorIndex < topFloorIdx
+              ? 1.35
+              : 0.8 + rl.roofOrder * 0.9
+            : 0;
+        rl.group.position.y = THREE.MathUtils.lerp(
+          rl.group.position.y,
+          parentTargetY + explodeLift,
+          0.09
+        );
+        rl.group.visible = showRoofs;
+      });
+
+      const perFloorLights: RoomLightSource[][] = floorLightmapsRef.current.map(() => []);
+
+      devs.forEach((dev) => {
+        const vis = deviceVisualsRef.current.get(dev.id);
+        if (!vis) return;
+
+        const isSelected = selId === dev.id;
+        vis.ringMat.opacity = isSelected
+          ? 0.78 + 0.22 * Math.sin(elapsed * 5)
+          : dev.on
+          ? 0.65
+          : 0.35;
+
+        if (dev.type === 'light' || dev.type === 'strip') {
+          const brightnessScale = dev.on ? Math.max(0.2, dev.level / 100) : 0;
+          vis.lightStrength = THREE.MathUtils.lerp(
+            vis.lightStrength ?? brightnessScale,
+            brightnessScale,
+            0.14
+          );
+          vis.bulbMat.emissiveIntensity = THREE.MathUtils.lerp(
+            vis.bulbMat.emissiveIntensity,
+            dev.on ? 2.5 * brightnessScale : 0.25,
+            0.12
+          );
+          vis.haloMat.opacity = THREE.MathUtils.lerp(
+            vis.haloMat.opacity,
+            dev.on ? 0.34 * brightnessScale : 0.04,
+            0.12
+          );
+          const bucket = perFloorLights[dev.floor];
+          if (bucket && vis.lightStrength > 0.01) {
+            bucket.push({
+              x: dev.position.x,
+              z: dev.position.z,
+              intensity: vis.lightStrength * (dev.type === 'strip' ? 0.95 : 1.15),
+              radius: dev.type === 'strip' ? 7.5 : 8.8,
+            });
+          }
+        } else if (dev.type === 'fan') {
+          const targetSpeed = dev.on ? 9.5 : 0;
+          vis.fanSpeed = THREE.MathUtils.lerp(vis.fanSpeed, targetSpeed, 0.05);
+          if (vis.fanBlades) {
+            vis.fanBlades.rotation.y += vis.fanSpeed * dt;
+          }
+          vis.bulbMat.emissiveIntensity = THREE.MathUtils.lerp(
+            vis.bulbMat.emissiveIntensity,
+            dev.on ? 1.8 : 0.4,
+            0.1
+          );
+        } else if (dev.type === 'ac' || dev.type === 'tv') {
+          vis.bulbMat.emissiveIntensity = THREE.MathUtils.lerp(
+            vis.bulbMat.emissiveIntensity,
+            dev.on ? 2.0 : 0.3,
+            0.1
+          );
+          vis.haloMat.opacity = THREE.MathUtils.lerp(
+            vis.haloMat.opacity,
+            dev.on ? 0.28 + 0.06 * Math.sin(elapsed * 3) : 0.0,
+            0.1
+          );
+        }
+      });
+
+      floorLightmapsRef.current.forEach((lm, fIdx) => {
+        lm.updateLights(perFloorLights[fIdx] || []);
+      });
+
+      renderer.render(scene, camera);
+    };
+    animate();
+
+    const handleResize = () => {
+      if (!container || container.clientWidth === 0 || container.clientHeight === 0) return;
+      const w = container.clientWidth;
+      const h = container.clientHeight;
+      const aspect = w / h;
+      camera.fov = aspect < 1 ? Math.min(64, 40 / Math.max(0.62, aspect)) : 40;
+      camera.aspect = aspect;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h, false);
+      renderer.render(scene, camera);
+    };
+    window.addEventListener('resize', handleResize);
+    const resizeObs = new ResizeObserver(handleResize);
+    resizeObs.observe(container);
+
+    return () => {
+      cancelAnimationFrame(animId);
+      resizeObs.disconnect();
+      window.removeEventListener('resize', handleResize);
+      renderer.domElement.removeEventListener('pointerdown', onPointerDown);
+      renderer.domElement.removeEventListener('pointerup', onPointerUp);
+      controls.dispose();
+      archMats.dispose();
+      skyEnvRt.dispose();
+      renderer.dispose();
+      if (container.contains(renderer.domElement)) {
+        container.removeChild(renderer.domElement);
+      }
+    };
+  }, [cadBlueprint]);
+
+  // Sync Smart Device Meshes
+  useEffect(() => {
+    if (floorGroupsRef.current.length === 0) return;
+
+    deviceVisualsRef.current.forEach((vis) => {
+      vis.group.parent?.remove(vis.group);
+    });
+    deviceVisualsRef.current.clear();
+
+    devices.forEach((dev) => {
+      const parent = floorGroupsRef.current[dev.floor] ?? floorGroupsRef.current[0];
+      if (!parent) return;
+
+      const group = new THREE.Group();
+      const yPos =
+        dev.type === 'tv' ? 1.15 : dev.type === 'ac' ? 2.15 : dev.type === 'strip' ? 2.25 : 2.35;
+      group.position.set(dev.position.x, yPos, dev.position.z);
+      group.userData = { deviceId: dev.id };
+
+      const ringGeo = new THREE.RingGeometry(0.24, 0.32, 32);
+      const ringColor =
+        dev.type === 'ac'
+          ? '#38bdf8'
+          : dev.type === 'fan'
+          ? '#a78bfa'
+          : dev.type === 'tv'
+          ? '#fb7185'
+          : '#f0cb78';
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: ringColor,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.35,
+      });
+      const ring = new THREE.Mesh(ringGeo, ringMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = -yPos + 0.08;
+      group.add(ring);
+
+      let bulbMat: THREE.MeshStandardMaterial;
+      let haloMat: THREE.MeshBasicMaterial;
+      let pointLight: THREE.PointLight | undefined;
+      let fanBlades: THREE.Group | undefined;
+
+      if (dev.type === 'fan') {
+        bulbMat = new THREE.MeshStandardMaterial({
+          color: '#a78bfa',
+          emissive: '#8b5cf6',
+          emissiveIntensity: 0.4,
+        });
+        haloMat = new THREE.MeshBasicMaterial({ color: '#8b5cf6', transparent: true, opacity: 0 });
+        const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.1, 16), bulbMat);
+        group.add(hub);
+
+        fanBlades = new THREE.Group();
+        const bladeGeo = new THREE.BoxGeometry(0.9, 0.02, 0.13);
+        const bladeMat = new THREE.MeshStandardMaterial({
+          color: '#e2e0da',
+          emissive: '#2e2a40',
+          emissiveIntensity: 0.35,
+          metalness: 0.6,
+          roughness: 0.3,
+        });
+        for (let i = 0; i < 3; i++) {
+          const bladePivot = new THREE.Group();
+          bladePivot.rotation.y = (i * Math.PI * 2) / 3;
+          const blade = new THREE.Mesh(bladeGeo, bladeMat);
+          blade.position.x = 0.5;
+          bladePivot.add(blade);
+          fanBlades.add(bladePivot);
+        }
+        group.add(fanBlades);
+      } else if (dev.type === 'ac') {
+        bulbMat = new THREE.MeshStandardMaterial({
+          color: '#38bdf8',
+          emissive: '#0ea5e9',
+          emissiveIntensity: 0.45,
+        });
+        haloMat = new THREE.MeshBasicMaterial({
+          color: '#38bdf8',
+          transparent: true,
+          opacity: 0,
+          side: THREE.DoubleSide,
+        });
+        const body = new THREE.Mesh(
+          new THREE.BoxGeometry(0.24, 0.26, 0.92),
+          new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.3 })
+        );
+        group.add(body);
+        const led = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.05, 0.72), bulbMat);
+        led.position.y = -0.1;
+        group.add(led);
+        const halo = new THREE.Mesh(new THREE.PlaneGeometry(0.85, 0.55), haloMat);
+        halo.position.set(0.32, -0.35, 0);
+        halo.rotation.y = Math.PI / 2;
+        group.add(halo);
+      } else if (dev.type === 'tv') {
+        bulbMat = new THREE.MeshStandardMaterial({
+          color: '#fda4af',
+          emissive: '#f43f5e',
+          emissiveIntensity: 0.3,
+        });
+        haloMat = new THREE.MeshBasicMaterial({
+          color: '#fb7185',
+          transparent: true,
+          opacity: 0,
+          side: THREE.DoubleSide,
+        });
+        const bezel = new THREE.Mesh(
+          new THREE.BoxGeometry(1.15, 0.68, 0.06),
+          new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.25, metalness: 0.7 })
+        );
+        group.add(bezel);
+        const screen = new THREE.Mesh(new THREE.PlaneGeometry(1.06, 0.6), bulbMat);
+        screen.position.z = 0.035;
+        group.add(screen);
+        const stand = new THREE.Mesh(
+          new THREE.BoxGeometry(0.45, 0.04, 0.18),
+          new THREE.MeshStandardMaterial({ color: '#f0cb78', metalness: 0.8, roughness: 0.25 })
+        );
+        stand.position.y = -0.38;
+        group.add(stand);
+        const halo = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 0.8), haloMat);
+        halo.position.z = -0.04;
+        group.add(halo);
+      } else if (dev.type === 'strip') {
+        bulbMat = new THREE.MeshStandardMaterial({
+          color: '#fde68a',
+          emissive: '#f59e0b',
+          emissiveIntensity: 0.25,
+        });
+        haloMat = new THREE.MeshBasicMaterial({ color: '#f59e0b', transparent: true, opacity: 0.04 });
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.06, 0.08), bulbMat);
+        group.add(bar);
+        group.add(new THREE.Mesh(new THREE.SphereGeometry(0.45, 16, 16), haloMat));
+      } else {
+        bulbMat = new THREE.MeshStandardMaterial({
+          color: '#fef3c7',
+          emissive: '#f59e0b',
+          emissiveIntensity: 0.25,
+        });
+        haloMat = new THREE.MeshBasicMaterial({ color: '#fbbf24', transparent: true, opacity: 0.04 });
+        group.add(new THREE.Mesh(new THREE.SphereGeometry(0.18, 20, 20), bulbMat));
+        const goldRing = new THREE.Mesh(
+          new THREE.TorusGeometry(0.28, 0.025, 12, 32),
+          new THREE.MeshStandardMaterial({ color: '#f0cb78', metalness: 0.9, roughness: 0.2 })
+        );
+        goldRing.rotation.x = Math.PI / 2;
+        group.add(goldRing);
+        group.add(new THREE.Mesh(new THREE.SphereGeometry(0.48, 16, 16), haloMat));
+      }
+
+      const initStrength =
+        (dev.type === 'light' || dev.type === 'strip') && dev.on
+          ? Math.max(0.2, dev.level / 100)
+          : 0;
+
+      parent.add(group);
+      deviceVisualsRef.current.set(dev.id, {
+        group,
+        bulbMat,
+        haloMat,
+        pointLight,
+        lightStrength: initStrength,
+        fanBlades,
+        fanSpeed: 0,
+        ringMat,
+      });
+    });
+
+    const perFloorInit: RoomLightSource[][] = floorLightmapsRef.current.map(() => []);
+    devices.forEach((dev) => {
+      if ((dev.type === 'light' || dev.type === 'strip') && dev.on) {
+        const bucket = perFloorInit[dev.floor];
+        if (bucket) {
+          bucket.push({
+            x: dev.position.x,
+            z: dev.position.z,
+            intensity: Math.max(0.2, dev.level / 100) * (dev.type === 'strip' ? 0.95 : 1.15),
+            radius: dev.type === 'strip' ? 7.5 : 8.8,
+          });
+        }
+      }
+    });
+    floorLightmapsRef.current.forEach((lm, fIdx) => {
+      lm.updateLights(perFloorInit[fIdx] || []);
+    });
+  }, [devices, cadBlueprint]);
+
+  return (
+    <div
+      ref={containerRef}
+      className="w-full h-full cursor-grab active:cursor-grabbing touch-none"
+      aria-label="Interactive 3D Smart Home Blueprint"
+    />
+  );
+};

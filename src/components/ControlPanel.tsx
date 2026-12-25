@@ -1,0 +1,178 @@
+import React, { useState } from 'react';
+import {
+  Fan,
+  Lightbulb,
+  Power,
+  Snowflake,
+  Sparkles,
+  Tv,
+  ChevronUp,
+  ChevronDown,
+} from 'lucide-react';
+import { FloorLevel, SmartDevice } from '../types';
+
+interface ControlPanelProps {
+  devices: SmartDevice[];
+  floorNames?: string[];
+  selectedDeviceId: string | null;
+  onSelectDevice: (id: string) => void;
+  onToggleDevice: (id: string) => void;
+  onSetLevel: (id: string, level: number) => void;
+}
+
+export const ControlPanel: React.FC<ControlPanelProps> = ({
+  devices,
+  floorNames = ['Ground Floor', '1st Floor', '2nd Floor'],
+  selectedDeviceId,
+  onSelectDevice,
+  onToggleDevice,
+}) => {
+  const [floorFilter, setFloorFilter] = useState<'all' | FloorLevel>('all');
+  const [mobileExpanded, setMobileExpanded] = useState(false);
+
+  const filteredDevices = devices.filter((d) =>
+    floorFilter === 'all' ? true : d.floor === floorFilter
+  );
+
+  // Group by room
+  const roomsMap = new Map<string, SmartDevice[]>();
+  filteredDevices.forEach((d) => {
+    const floorName = floorNames[d.floor] || `Floor ${d.floor}`;
+    const key = `${floorName.replace(/\s*Floor$/i, '')} • ${d.room}`;
+    if (!roomsMap.has(key)) roomsMap.set(key, []);
+    roomsMap.get(key)!.push(d);
+  });
+
+  const getIcon = (dev: SmartDevice) => {
+    if (dev.type === 'fan')
+      return <Fan className={`w-4 h-4 ${dev.on ? 'animate-spin text-violet-300' : 'text-stone-500'}`} />;
+    if (dev.type === 'ac')
+      return <Snowflake className={`w-4 h-4 ${dev.on ? 'text-sky-300' : 'text-stone-500'}`} />;
+    if (dev.type === 'tv')
+      return <Tv className={`w-4 h-4 ${dev.on ? 'text-rose-300' : 'text-stone-500'}`} />;
+    if (dev.type === 'strip')
+      return <Sparkles className={`w-4 h-4 ${dev.on ? 'text-gold-300' : 'text-stone-500'}`} />;
+    return <Lightbulb className={`w-4 h-4 ${dev.on ? 'text-gold-300' : 'text-stone-500'}`} />;
+  };
+
+  return (
+    <aside
+      className={`luxury-glass rounded-2xl flex flex-col shrink-0 transition-all duration-300 ${
+        mobileExpanded ? 'h-[56dvh]' : 'h-[62px]'
+      } md:h-full md:w-[320px] w-full overflow-hidden`}
+    >
+      {/* Mobile Drawer Handle */}
+      <button
+        type="button"
+        onClick={() => setMobileExpanded((v) => !v)}
+        className="md:hidden flex items-center justify-between px-5 py-3.5 w-full text-left"
+      >
+        <div>
+          <p className="font-serif text-lg text-stone-100 leading-none">Rooms</p>
+          <p className="text-[11px] text-stone-400 mt-1">
+            {devices.filter((d) => d.on).length} active
+          </p>
+        </div>
+        <div className="p-1.5 rounded-full bg-white/5 text-gold-300">
+          {mobileExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
+        </div>
+      </button>
+
+      {/* Desktop Header */}
+      <div className="hidden md:flex items-center justify-between px-5 pt-4 pb-3 border-b border-white/[0.06]">
+        <h2 className="font-serif text-2xl text-stone-100 tracking-wide">Rooms</h2>
+        <span className="text-[11px] px-2.5 py-1 rounded-full bg-gold-400/10 text-gold-300 border border-gold-400/20">
+          {devices.filter((d) => d.on).length} Active
+        </span>
+      </div>
+
+      {/* Minimal Floor Filter */}
+      <div className="flex flex-wrap gap-1.5 px-4 py-2.5 border-b border-white/[0.05]">
+        {(
+          [
+            { id: 'all', label: 'All' },
+            ...floorNames.map((name, idx) => ({
+              id: idx as FloorLevel,
+              label: name.replace(/\s*Floor$/i, ''),
+            })),
+          ] as const
+        ).map((tab) => (
+          <button
+            key={String(tab.id)}
+            type="button"
+            onClick={() => setFloorFilter(tab.id)}
+            className={`flex-1 py-1.5 text-xs font-medium rounded-lg transition-all ${
+              floorFilter === tab.id
+                ? 'bg-gold-400/20 text-gold-300 border border-gold-400/40'
+                : 'bg-white/[0.03] text-stone-400 hover:text-stone-200 border border-transparent'
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Clean Room Cards */}
+      <div className="flex-1 overflow-y-auto px-4 py-3 space-y-5">
+        {Array.from(roomsMap.entries()).map(([roomTitle, roomDevices]) => (
+          <div key={roomTitle} className="space-y-2">
+            <p className="text-[11px] uppercase tracking-[0.18em] text-stone-400 font-medium px-1">
+              {roomTitle}
+            </p>
+
+            <div className="space-y-2">
+              {roomDevices.map((dev) => {
+                const isSelected = selectedDeviceId === dev.id;
+                return (
+                  <div
+                    key={dev.id}
+                    onClick={() => onSelectDevice(dev.id)}
+                    className={`rounded-xl p-3.5 cursor-pointer ${
+                      dev.on ? 'luxury-card-active' : 'luxury-card'
+                    } ${isSelected ? 'ring-1 ring-gold-300/50' : ''}`}
+                  >
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                            dev.on ? 'bg-gold-400/20' : 'bg-white/[0.04]'
+                          }`}
+                        >
+                          {getIcon(dev)}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-stone-100 truncate">
+                            {dev.name}
+                          </p>
+                          <p className="text-[11px] text-stone-400">
+                            {dev.on ? 'On' : 'Off'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleDevice(dev.id);
+                        }}
+                        className={`w-9 h-9 rounded-full flex items-center justify-center transition-all shrink-0 ${
+                          dev.on
+                            ? 'bg-gold-400 text-[#090a0f] shadow-[0_0_18px_rgba(232,199,135,0.45)]'
+                            : 'bg-white/[0.07] text-stone-400 hover:bg-white/15 hover:text-white'
+                        }`}
+                        aria-label={`Toggle ${dev.name}`}
+                      >
+                        <Power className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+    </aside>
+  );
+};

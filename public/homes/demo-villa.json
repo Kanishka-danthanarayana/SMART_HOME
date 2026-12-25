@@ -1,0 +1,52 @@
+{
+  "schema": "aura-2d-cad-v1",
+  "projectName": "Demo Villa",
+  "units": "meters",
+  "gridSizeMeters": 0.5,
+  "layers": [
+    { "id": "ground", "name": "Ground Floor", "kind": "floor", "elevationMeters": 0 },
+    { "id": "roof-1", "name": "Roof 1", "kind": "roof", "parentFloorId": "ground", "roofOrder": 1, "elevationMeters": 3 }
+  ],
+  "walls": [
+    { "id": "w1", "layerId": "ground", "kind": "wall", "x1": -4, "y1": -3, "x2": 4, "y2": -3 },
+    { "id": "w2", "layerId": "ground", "kind": "wall", "x1": 4, "y1": -3, "x2": 4, "y2": 3 },
+    { "id": "w3", "layerId": "ground", "kind": "wall", "x1": 4, "y1": 3, "x2": -4, "y2": 3 },
+    { "id": "w4", "layerId": "ground", "kind": "wall", "x1": -4, "y1": 3, "x2": -4, "y2": -3 },
+    { "id": "w5", "layerId": "ground", "kind": "wall", "x1": 0, "y1": -3, "x2": 0, "y2": 3 }
+  ],
+  "windows": [
+    { "id": "win1", "layerId": "ground", "kind": "window", "x1": -3, "y1": 3, "x2": -1, "y2": 3 }
+  ],
+  "doors": [
+    { "id": "d1", "layerId": "ground", "kind": "door", "x1": 0, "y1": 0, "x2": 0, "y2": 0.9, "hingeSide": "start", "swingDir": 1 },
+    { "id": "d2", "layerId": "ground", "kind": "door", "x1": 1.5, "y1": 3, "x2": 2.4, "y2": 3, "hingeSide": "start", "swingDir": 1 }
+  ],
+  "glassWalls": [],
+  "fences": [],
+  "balconyEdges": [],
+  "floorCuts": [],
+  "floorZones": [],
+  "balconies": [],
+  "poles": [],
+  "staircases": [],
+  "roof": {
+    "slopes": [],
+    "edgesAndRidges": [
+      { "id": "r1", "layerId": "roof-1", "kind": "roof_ridge", "x1": -4.4, "y1": -3.4, "x2": 4.4, "y2": -3.4 },
+      { "id": "r2", "layerId": "roof-1", "kind": "roof_ridge", "x1": 4.4, "y1": -3.4, "x2": 4.4, "y2": 3.4 },
+      { "id": "r3", "layerId": "roof-1", "kind": "roof_ridge", "x1": 4.4, "y1": 3.4, "x2": -4.4, "y2": 3.4 },
+      { "id": "r4", "layerId": "roof-1", "kind": "roof_ridge", "x1": -4.4, "y1": 3.4, "x2": -4.4, "y2": -3.4 }
+    ],
+    "heightPoints": [
+      { "id": "hp1", "layerId": "roof-1", "x": 0, "y": 0, "level": 1 },
+      { "id": "hp2", "layerId": "roof-1", "x": -4.4, "y": -3.4, "level": 2 },
+      { "id": "hp3", "layerId": "roof-1", "x": 4.4, "y": -3.4, "level": 2 },
+      { "id": "hp4", "layerId": "roof-1", "x": 4.4, "y": 3.4, "level": 2 },
+      { "id": "hp5", "layerId": "roof-1", "x": -4.4, "y": 3.4, "level": 2 }
+    ]
+  },
+  "smartDevices": [
+    { "id": "dev1", "layerId": "ground", "kind": "bulb", "x": -2, "y": 0, "name": "Master Bedroom Light", "room": "Bedroom", "zigbeeTopic": "zigbee2mqtt/master_light" },
+    { "id": "dev2", "layerId": "ground", "kind": "bulb", "x": 2, "y": 0, "name": "Living Room Light", "room": "Living", "zigbeeTopic": "zigbee2mqtt/living_light" }
+  ]
+}

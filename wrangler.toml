@@ -1,0 +1,14 @@
+name = "aura-smart-home"
+compatibility_date = "2026-01-01"
+pages_build_output_dir = "./dist"
+
+# After creating your D1 database with:
+#   npx wrangler d1 create aura-smart-home-db
+# paste your database_id below:
+[[d1_databases]]
+binding = "DB"
+database_name = "aura-smart-home-db"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+
+# Set ADMIN_TOKEN as a secret in Cloudflare Pages Settings -> Environment Variables
+# (never commit real secrets into wrangler.toml).
