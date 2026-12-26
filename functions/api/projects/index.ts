@@ -2,16 +2,15 @@ import {
   PagesEnv,
   ProjectRow,
   ensureProjectsSchema,
-  isAuthorizedAdmin,
   jsonResponse,
+  requireAdminResponse,
   sanitizeSlug,
 } from '../_shared';
 
 export const onRequestGet = async (context: { request: Request; env: PagesEnv }) => {
   const { request, env } = context;
-  if (!isAuthorizedAdmin(request, env)) {
-    return jsonResponse({ error: 'Unauthorized — invalid Admin Token' }, 401);
-  }
+  const authErr = requireAdminResponse(request, env);
+  if (authErr) return authErr;
   if (!env.DB) {
     return jsonResponse({ error: 'Cloudflare D1 binding "DB" is not configured' }, 503);
   }
@@ -37,9 +36,8 @@ export const onRequestGet = async (context: { request: Request; env: PagesEnv })
 
 export const onRequestPost = async (context: { request: Request; env: PagesEnv }) => {
   const { request, env } = context;
-  if (!isAuthorizedAdmin(request, env)) {
-    return jsonResponse({ error: 'Unauthorized — invalid Admin Token' }, 401);
-  }
+  const authErr = requireAdminResponse(request, env);
+  if (authErr) return authErr;
   if (!env.DB) {
     return jsonResponse({ error: 'Cloudflare D1 binding "DB" is not configured' }, 503);
   }
@@ -79,7 +77,7 @@ export const onRequestPost = async (context: { request: Request; env: PagesEnv }
       home_name = excluded.home_name,
       local_hub_url = excluded.local_hub_url,
       remote_hub_url = excluded.remote_hub_url,
-      hub_token = excluded.hub_token,
+      hub_token = CASE WHEN excluded.hub_token != '' THEN excluded.hub_token ELSE projects.hub_token END,
       pin = excluded.pin,
       cad_project_json = excluded.cad_project_json,
       ai_blueprint_json = excluded.ai_blueprint_json,

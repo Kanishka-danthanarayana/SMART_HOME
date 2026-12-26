@@ -1,10 +1,15 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
+  AuthUserInfo,
+  AuthorizedHomeSummary,
   CadBlueprint,
   ConnectionMode,
   ConnectionStatus,
   DeviceType,
+  HomeAssistantEntitySummary,
   HomeConfig,
+  HubStatusInfo,
+  InstallationStatus,
   SmartDevice,
 } from '../types';
 import { DEFAULT_HOME_CONFIG } from '../data/defaultHome';
@@ -12,6 +17,8 @@ import { DEFAULT_HOME_CONFIG } from '../data/defaultHome';
 const BASE_STORAGE_KEY = 'aura_smart_home_config_v7';
 const ACTIVE_HOME_SLUG_KEY = 'aura_active_home_slug';
 const CLOUD_ORIGIN_KEY = 'aura_cloud_origin';
+const AUTH_TOKEN_KEY = 'aura_session_token';
+const ACTIVE_HOME_ID_KEY = 'aura_active_home_id';
 
 export interface PinPromptState {
   slug: string;
@@ -64,39 +71,9 @@ function getCloudOriginPrefix(): string {
   return '';
 }
 
-function normalizeWsUrl(raw: string): string {
-  const trimmed = (raw || '').trim();
-  if (!trimmed) return '';
-  if (trimmed.startsWith('ws://') || trimmed.startsWith('wss://')) return trimmed;
-  if (trimmed.startsWith('http://')) return `ws://${trimmed.slice(7)}`;
-  if (trimmed.startsWith('https://')) return `wss://${trimmed.slice(8)}`;
-  const isIpOrLocal =
-    /^(\d{1,3}\.){3}\d{1,3}(:\d+)?/.test(trimmed) ||
-    trimmed.includes('.local') ||
-    trimmed.startsWith('localhost');
-  return isIpOrLocal
-    ? `ws://${trimmed}${trimmed.includes('/ws') ? '' : '/ws'}`
-    : `wss://${trimmed}${trimmed.includes('/ws') ? '' : '/ws'}`;
-}
-
-function isLocalUrl(wsUrl: string): boolean {
-  return (
-    wsUrl.startsWith('ws://') &&
-    (/(^ws:\/\/(\d{1,3}\.){3}\d{1,3})/.test(wsUrl) ||
-      wsUrl.includes('.local') ||
-      wsUrl.includes('localhost'))
-  );
-}
-
-function appendTokenToWsUrl(wsUrl: string, token?: string): string {
-  const t = (token || '').trim();
-  if (!t) return wsUrl;
-  const sep = wsUrl.includes('?') ? '&' : '?';
-  return `${wsUrl}${sep}token=${encodeURIComponent(t)}`;
-}
-
-function isDemoPlaceholderHub(url: string): boolean {
-  return !url || url.includes('yourbrand.com') || url.includes('yourdomain.com');
+function stripSecretsFromConfig(cfg: HomeConfig): HomeConfig {
+  const { hubToken: _ht, pin: _p, ...safe } = cfg;
+  return safe;
 }
 
 function getBlueprintBounds(bp: CadBlueprint) {
@@ -137,8 +114,10 @@ function convertCadDevicesToSmartDevices(bp: CadBlueprint): SmartDevice[] {
     const meta = kindMap[sd.kind] || kindMap.bulb;
     const floor = floorIdxMap.get(sd.layerId) ?? 0;
     const floorName = floorLayers[floor]?.name || 'Ground Floor';
+    const stableId = sd.deviceId || sd.id || `dev_cad_${idx}`;
     return {
-      id: sd.id || `cad-dev-${idx}`,
+      id: stableId,
+      deviceId: stableId,
       name: sd.name || `${sd.kind.toUpperCase()} ${idx + 1}`,
       room: sd.room || floorName,
       floor,
@@ -146,11 +125,52 @@ function convertCadDevicesToSmartDevices(bp: CadBlueprint): SmartDevice[] {
       on: meta.type === 'light' || meta.type === 'strip',
       level: meta.level,
       wattage: meta.wattage,
-      zigbeeTopic: sd.zigbeeTopic || `zigbee2mqtt/${sd.id || `device_${idx + 1}`}`,
+      zigbeeTopic: sd.zigbeeTopic || `zigbee2mqtt/${stableId}`,
       lqi: 220,
+      integration: 'home_assistant',
+      entityId: sd.entityId || '',
+      installationStatus: sd.installationStatus || 'proposed',
+      syncState: 'idle',
       position: { x: sd.x, z: sd.y },
     };
   });
+}
+
+function getActionForDevice(
+  device: SmartDevice,
+  nextOn: boolean,
+  nextLevel?: number
+): { action: string; parameters: Record<string, unknown> } {
+  const entityDomain = (device.entityId || '').split('.')[0];
+  if (entityDomain === 'cover') {
+    if (typeof nextLevel === 'number') {
+      return { action: 'set_cover_position', parameters: { position: nextLevel } };
+    }
+    return { action: nextOn ? 'open_cover' : 'close_cover', parameters: {} };
+  }
+  if (device.type === 'ac' || entityDomain === 'climate') {
+    if (typeof nextLevel === 'number' && nextOn) {
+      return { action: 'set_temperature', parameters: { temperature: nextLevel } };
+    }
+    return { action: nextOn ? 'turn_on' : 'turn_off', parameters: {} };
+  }
+  if (device.type === 'fan' || entityDomain === 'fan') {
+    if (!nextOn) return { action: 'turn_off', parameters: {} };
+    if (typeof nextLevel === 'number') {
+      return { action: 'set_percentage', parameters: { percentage: nextLevel } };
+    }
+    return { action: 'turn_on', parameters: {} };
+  }
+  if (!nextOn) return { action: 'turn_off', parameters: {} };
+  const params: Record<string, unknown> = {};
+  if (
+    typeof nextLevel === 'number' &&
+    (device.type === 'light' || device.type === 'strip') &&
+    entityDomain === 'light'
+  ) {
+    params.brightness_pct = Math.max(0, Math.min(100, Math.round(nextLevel)));
+  }
+  return { action: 'turn_on', parameters: params };
 }
 
 export function useSmartHomeBridge() {
@@ -160,21 +180,38 @@ export function useSmartHomeBridge() {
   const [config, setConfig] = useState<HomeConfig>(() => {
     try {
       const saved = localStorage.getItem(storageKey);
-      if (saved) return JSON.parse(saved);
+      if (saved) return stripSecretsFromConfig(JSON.parse(saved) as HomeConfig);
     } catch {
       // ignore storage errors
     }
     return DEFAULT_HOME_CONFIG;
   });
 
+  const [authToken, setAuthToken] = useState<string>(() => {
+    try {
+      return sessionStorage.getItem(AUTH_TOKEN_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [authUser, setAuthUser] = useState<AuthUserInfo | null>(null);
+  const [authorizedHomes, setAuthorizedHomes] = useState<AuthorizedHomeSummary[]>([]);
+  const [activeHomeId, setActiveHomeId] = useState<string>(() => {
+    try {
+      return sessionStorage.getItem(ACTIVE_HOME_ID_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [hubStatus, setHubStatus] = useState<HubStatusInfo | null>(null);
+
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('demo');
   const [connectionMode, setConnectionMode] = useState<ConnectionMode>('demo');
-  const [mixedContentBlocked, setMixedContentBlocked] = useState(false);
+  const [mixedContentBlocked] = useState(false);
   const [lastEvent, setLastEvent] = useState<string>('3D Simulation Active — Ready to Connect');
   const [pinPrompt, setPinPrompt] = useState<PinPromptState | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
-  const connectAttemptRef = useRef(0);
   const lastSyncUpdatedAtRef = useRef<number>(0);
   const suppressNextPushRef = useRef<boolean>(false);
   const hasLocalSaveRef = useRef<boolean>(
@@ -187,351 +224,464 @@ export function useSmartHomeBridge() {
     })()
   );
 
+  const liveMode = Boolean(authToken && activeHomeId && connectionStatus === 'connected');
+
   useEffect(() => {
     if (config.homeName) {
       document.title = `${config.homeName} — Smart Home`;
     }
   }, [config.homeName]);
 
-  // Persist config locally for instant offline startup + mirror to Vite PC-Phone sync API when in dev
+  // Persist sanitized config locally (never store hubToken or PIN in localStorage)
   useEffect(() => {
     try {
-      localStorage.setItem(storageKey, JSON.stringify(config));
+      localStorage.setItem(storageKey, JSON.stringify(stripSecretsFromConfig(config)));
     } catch {
       // ignore
     }
-    if (customerSlug || suppressNextPushRef.current) {
-      suppressNextPushRef.current = false;
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      const now = Date.now();
-      lastSyncUpdatedAtRef.current = now;
-      fetch('/api/sync/home', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ updatedAt: now, data: config }),
-      }).catch(() => {
-        // ignore in static/offline hosting
-      });
-    }, 280);
-    return () => window.clearTimeout(timer);
-  }, [config, customerSlug, storageKey]);
+  }, [config, storageKey]);
 
-  const attachLiveHandlers = useCallback((ws: WebSocket, mode: ConnectionMode, token?: string) => {
-    wsRef.current = ws;
-    setConnectionStatus('connected');
-    setConnectionMode(mode);
-    setMixedContentBlocked(false);
-    setLastEvent(
-      mode === 'local'
-        ? 'Connected Locally (Home Wi-Fi — Zero Internet Needed)'
-        : 'Connected Remotely via Internet Tunnel'
-    );
-
-    if (token) {
-      try {
-        ws.send(JSON.stringify({ type: 'auth', token }));
-      } catch {
-        // ignore
-      }
-    }
-
-    ws.onmessage = (event) => {
-      try {
-        const msg = JSON.parse(event.data);
-        if (msg.type === 'state_update' && msg.topic) {
-          setConfig((prev) => ({
-            ...prev,
-            devices: prev.devices.map((d) =>
-              d.zigbeeTopic === msg.topic
-                ? {
-                    ...d,
-                    on: msg.payload?.state === 'ON',
-                    level:
-                      typeof msg.payload?.brightness === 'number'
-                        ? Math.round((msg.payload.brightness / 254) * 100)
-                        : d.level,
-                    lqi: typeof msg.payload?.linkquality === 'number' ? msg.payload.linkquality : d.lqi,
-                  }
-                : d
-            ),
-          }));
+  const applyMappingsToDevices = useCallback((mappings: Array<Record<string, unknown>>) => {
+    if (!Array.isArray(mappings) || mappings.length === 0) return;
+    setConfig((prev) => {
+      const byId = new Map(prev.devices.map((d) => [d.deviceId || d.id, d]));
+      const nextDevices = [...prev.devices];
+      mappings.forEach((m) => {
+        const devId = String(m.deviceId || '');
+        if (!devId) return;
+        const existing = byId.get(devId);
+        const patch: Partial<SmartDevice> = {
+          deviceId: devId,
+          integration: 'home_assistant',
+          entityId: String(m.entityId || ''),
+          installationStatus: m.installationStatus === 'installed' ? 'installed' : 'proposed',
+          on: typeof m.on === 'boolean' ? m.on : existing?.on ?? false,
+          level: typeof m.level === 'number' ? m.level : existing?.level ?? 100,
+          syncState: (m.syncState as SmartDevice['syncState']) || existing?.syncState || 'idle',
+        };
+        if (existing) {
+          const idx = nextDevices.findIndex((d) => (d.deviceId || d.id) === devId);
+          if (idx >= 0) nextDevices[idx] = { ...nextDevices[idx], ...patch };
         }
-      } catch {
-        // ignore malformed frames
-      }
-    };
-
-    ws.onclose = () => {
-      if (wsRef.current === ws) {
-        wsRef.current = null;
-        setConnectionStatus('demo');
-        setConnectionMode('demo');
-        setLastEvent('Hub disconnected — Offline 3D Mode');
-      }
-    };
+      });
+      return { ...prev, devices: nextDevices };
+    });
   }, []);
 
-  /**
-   * Smart Local-First -> Remote Failover:
-   * 1) Proves/probes localHubUrl (`ws://192.168.x.x:3000/ws`) first (~1000ms) for zero-internet LAN speed.
-   * 2) Automatically falls back to remoteHubUrl (`wss://...`) if away from home.
-   */
-  const connectWithFailover = useCallback(
-    (opts: { localHubUrl?: string; remoteHubUrl?: string; hubUrl?: string; hubToken?: string }) => {
-      const attemptId = ++connectAttemptRef.current;
+  const refreshLiveHomeDevices = useCallback(
+    async (homeId: string, token: string) => {
+      const prefix = getCloudOriginPrefix();
+      const headers = { Authorization: `Bearer ${token}` };
+      try {
+        const [statusRes, devRes] = await Promise.all([
+          fetch(`${prefix}/api/hub/status`, { headers, cache: 'no-store' }),
+          fetch(`${prefix}/api/homes/${encodeURIComponent(homeId)}/devices`, {
+            headers,
+            cache: 'no-store',
+          }),
+        ]);
+        if (statusRes.ok) {
+          setHubStatus((await statusRes.json()) as HubStatusInfo);
+        }
+        if (devRes.ok) {
+          const data = (await devRes.json()) as { devices?: Array<Record<string, unknown>> };
+          applyMappingsToDevices(data.devices || []);
+        }
+      } catch {
+        // leave current state visible
+      }
+    },
+    [applyMappingsToDevices]
+  );
+
+  // Connect authenticated first-frame WebSocket to AURA Hub Backend (no ?token= in URL)
+  const connectBackendWs = useCallback(
+    (homeId: string, token: string) => {
       if (wsRef.current) {
         wsRef.current.close();
         wsRef.current = null;
       }
-
-      const rawLocal = normalizeWsUrl(opts.localHubUrl || '');
-      const rawRemote = normalizeWsUrl(opts.remoteHubUrl || '');
-      const rawPrimary = normalizeWsUrl(opts.hubUrl || '');
-
-      const candidates: Array<{ url: string; mode: ConnectionMode }> = [];
-      if (rawLocal && !isDemoPlaceholderHub(rawLocal)) {
-        candidates.push({ url: rawLocal, mode: 'local' });
-      }
-      if (rawPrimary && !isDemoPlaceholderHub(rawPrimary)) {
-        const mode: ConnectionMode = isLocalUrl(rawPrimary) ? 'local' : 'remote';
-        if (!candidates.some((c) => c.url === rawPrimary)) {
-          candidates.push({ url: rawPrimary, mode });
-        }
-      }
-      if (rawRemote && !isDemoPlaceholderHub(rawRemote)) {
-        if (!candidates.some((c) => c.url === rawRemote)) {
-          candidates.push({ url: rawRemote, mode: 'remote' });
-        }
-      }
-
-      if (candidates.length === 0) {
+      if (!homeId || !token) {
         setConnectionStatus('demo');
         setConnectionMode('demo');
-        setMixedContentBlocked(false);
-        setLastEvent('Demo Mode (Assign Orange Pi IP/Tunnel in Setup)');
         return;
       }
 
-      const tryCandidate = (index: number, sawMixedBlock: boolean) => {
-        if (attemptId !== connectAttemptRef.current) return;
-        if (index >= candidates.length) {
-          setConnectionStatus('demo');
-          setConnectionMode('demo');
-          setMixedContentBlocked(sawMixedBlock);
-          setLastEvent(
-            sawMixedBlock
-              ? 'Browser blocked local ws:// from HTTPS — use Android App or Local HTTP'
-              : 'Hub unreachable — Offline 3D Mode'
-          );
-          return;
-        }
+      const prefix = getCloudOriginPrefix();
+      const wsBase = prefix
+        ? prefix.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://')
+        : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`;
+      const wsUrl = `${wsBase}/ws`;
 
-        const target = candidates[index];
-        if (window.location.protocol === 'https:' && target.url.startsWith('ws://')) {
-          tryCandidate(index + 1, true);
-          return;
-        }
+      setConnectionStatus('connecting');
+      let ws: WebSocket;
+      try {
+        ws = new WebSocket(wsUrl);
+      } catch {
+        setConnectionStatus('offline');
+        setConnectionMode('demo');
+        return;
+      }
+      wsRef.current = ws;
 
-        setConnectionStatus('connecting');
-        let settled = false;
-        let ws: WebSocket;
-        try {
-          ws = new WebSocket(appendTokenToWsUrl(target.url, opts.hubToken));
-        } catch {
-          tryCandidate(index + 1, sawMixedBlock);
-          return;
-        }
-
-        const timeoutMs = target.mode === 'local' ? 1100 : 3500;
-        const timer = window.setTimeout(() => {
-          if (settled) return;
-          settled = true;
-          try {
-            ws.close();
-          } catch {
-            // ignore
-          }
-          tryCandidate(index + 1, sawMixedBlock);
-        }, timeoutMs);
-
-        ws.onopen = () => {
-          if (settled || attemptId !== connectAttemptRef.current) {
-            ws.close();
-            return;
-          }
-          settled = true;
-          window.clearTimeout(timer);
-          attachLiveHandlers(ws, target.mode, opts.hubToken);
-        };
-
-        ws.onerror = () => {
-          if (settled) return;
-          settled = true;
-          window.clearTimeout(timer);
-          try {
-            ws.close();
-          } catch {
-            // ignore
-          }
-          tryCandidate(index + 1, sawMixedBlock);
-        };
-
-        ws.onclose = () => {
-          if (settled) return;
-          settled = true;
-          window.clearTimeout(timer);
-          tryCandidate(index + 1, sawMixedBlock);
-        };
+      ws.onopen = () => {
+        ws.send(JSON.stringify({ type: 'auth', token, homeId }));
       };
 
-      tryCandidate(0, false);
-    },
-    [attachLiveHandlers]
-  );
-
-  const connectToHub = useCallback(
-    (url: string) => {
-      connectWithFailover({
-        hubUrl: url,
-        localHubUrl: config.localHubUrl,
-        remoteHubUrl: config.remoteHubUrl,
-        hubToken: config.hubToken,
-      });
-    },
-    [config.hubToken, config.localHubUrl, config.remoteHubUrl, connectWithFailover]
-  );
-
-  // Auto-reconnect whenever hub endpoints update or network comes back online
-  useEffect(() => {
-    connectWithFailover({
-      hubUrl: config.hubUrl,
-      localHubUrl: config.localHubUrl,
-      remoteHubUrl: config.remoteHubUrl,
-      hubToken: config.hubToken,
-    });
-    const handleOnline = () => {
-      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-        connectWithFailover({
-          hubUrl: config.hubUrl,
-          localHubUrl: config.localHubUrl,
-          remoteHubUrl: config.remoteHubUrl,
-          hubToken: config.hubToken,
-        });
-      }
-    };
-    window.addEventListener('online', handleOnline);
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      if (wsRef.current) {
-        wsRef.current.close();
-        wsRef.current = null;
-      }
-    };
-  }, [config.hubUrl, config.localHubUrl, config.remoteHubUrl, config.hubToken, connectWithFailover]);
-
-  const publishDeviceCommand = useCallback(
-    (device: SmartDevice, nextOn: boolean, nextLevel?: number) => {
-      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        const payload: Record<string, unknown> = {
-          state: nextOn ? 'ON' : 'OFF',
-        };
-        if (typeof nextLevel === 'number' && (device.type === 'light' || device.type === 'strip')) {
-          payload.brightness = Math.round((nextLevel / 100) * 254);
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+          if (msg.type === 'auth_result') {
+            if (msg.ok) {
+              const isLan =
+                window.location.hostname === 'localhost' ||
+                /^\d+\.\d+\.\d+\.\d+$/.test(window.location.hostname) ||
+                window.location.hostname.endsWith('.local');
+              setConnectionStatus('connected');
+              setConnectionMode(isLan ? 'local' : 'remote');
+              setLastEvent('Connected to AURA Home Assistant Hub');
+              refreshLiveHomeDevices(homeId, token);
+            } else {
+              setConnectionStatus('demo');
+              setConnectionMode('demo');
+              setLastEvent(`Hub auth denied: ${msg.error || 'Unauthorized'}`);
+            }
+          } else if (msg.type === 'device_state' && msg.deviceId) {
+            setConfig((prev) => ({
+              ...prev,
+              devices: prev.devices.map((d) =>
+                (d.deviceId || d.id) === msg.deviceId
+                  ? {
+                      ...d,
+                      on: Boolean(msg.on),
+                      level: typeof msg.level === 'number' ? msg.level : d.level,
+                      syncState: msg.available ? 'confirmed' : 'unavailable',
+                      lastError: undefined,
+                    }
+                  : d
+              ),
+            }));
+          } else if (msg.type === 'hub_status' && msg.haStatus) {
+            setHubStatus((prev) => (prev ? { ...prev, haStatus: msg.haStatus } : prev));
+          }
+        } catch {
+          // ignore malformed frames
         }
-        wsRef.current.send(
-          JSON.stringify({
-            type: 'set_device',
-            topic: `${device.zigbeeTopic}/set`,
-            payload,
-          })
-        );
+      };
+
+      ws.onclose = () => {
+        if (wsRef.current === ws) {
+          wsRef.current = null;
+          setConnectionStatus('offline');
+          setConnectionMode('demo');
+          setLastEvent('Hub disconnected — showing last known state');
+        }
+      };
+    },
+    [refreshLiveHomeDevices]
+  );
+
+  // Restore session on reload if token exists in sessionStorage
+  useEffect(() => {
+    if (!authToken) return;
+    let active = true;
+    const prefix = getCloudOriginPrefix();
+    fetch(`${prefix}/api/auth/me`, {
+      headers: { Authorization: `Bearer ${authToken}` },
+      cache: 'no-store',
+    })
+      .then(async (res) => {
+        if (!active) return;
+        if (!res.ok) {
+          sessionStorage.removeItem(AUTH_TOKEN_KEY);
+          setAuthToken('');
+          setAuthUser(null);
+          return;
+        }
+        const data = (await res.json()) as {
+          user: AuthUserInfo;
+          homes: AuthorizedHomeSummary[];
+        };
+        setAuthUser(data.user);
+        setAuthorizedHomes(data.homes || []);
+        const targetHome =
+          activeHomeId && data.homes.some((h) => h.homeId === activeHomeId)
+            ? activeHomeId
+            : data.homes?.[0]?.homeId || '';
+        if (targetHome) {
+          setActiveHomeId(targetHome);
+          sessionStorage.setItem(ACTIVE_HOME_ID_KEY, targetHome);
+          connectBackendWs(targetHome, authToken);
+        }
+      })
+      .catch(() => {
+        // leave offline demo active
+      });
+    return () => {
+      active = false;
+    };
+  }, [authToken, activeHomeId, connectBackendWs]);
+
+  const login = useCallback(
+    async (email: string, password: string): Promise<{ ok: boolean; error?: string }> => {
+      const prefix = getCloudOriginPrefix();
+      try {
+        const res = await fetch(`${prefix}/api/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          return { ok: false, error: data.error || 'Sign-in failed' };
+        }
+        sessionStorage.setItem(AUTH_TOKEN_KEY, data.token);
+        setAuthToken(data.token);
+        setAuthUser(data.user);
+        const homes: AuthorizedHomeSummary[] = data.homes || [];
+        setAuthorizedHomes(homes);
+        const firstHome = homes[0]?.homeId || '';
+        if (firstHome) {
+          setActiveHomeId(firstHome);
+          sessionStorage.setItem(ACTIVE_HOME_ID_KEY, firstHome);
+          setConfig((prev) => ({ ...prev, homeId: firstHome, hubMode: 'home_assistant' }));
+          connectBackendWs(firstHome, data.token);
+        }
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Could not reach AURA Hub server' };
       }
     },
-    []
+    [connectBackendWs]
+  );
+
+  const logout = useCallback(async () => {
+    const prefix = getCloudOriginPrefix();
+    if (authToken) {
+      await fetch(`${prefix}/api/auth/logout`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${authToken}` },
+      }).catch(() => {});
+    }
+    if (wsRef.current) {
+      wsRef.current.close();
+      wsRef.current = null;
+    }
+    sessionStorage.removeItem(AUTH_TOKEN_KEY);
+    sessionStorage.removeItem(ACTIVE_HOME_ID_KEY);
+    setAuthToken('');
+    setAuthUser(null);
+    setAuthorizedHomes([]);
+    setActiveHomeId('');
+    setHubStatus(null);
+    setConnectionStatus('demo');
+    setConnectionMode('demo');
+    setLastEvent('Signed out — 3D Simulation Mode');
+  }, [authToken]);
+
+  const selectHome = useCallback(
+    (homeId: string) => {
+      setActiveHomeId(homeId);
+      sessionStorage.setItem(ACTIVE_HOME_ID_KEY, homeId);
+      setConfig((prev) => ({ ...prev, homeId }));
+      if (authToken) connectBackendWs(homeId, authToken);
+    },
+    [authToken, connectBackendWs]
+  );
+
+  const sendLiveDeviceCommand = useCallback(
+    async (device: SmartDevice, nextOn: boolean, nextLevel?: number) => {
+      const targetHomeId = activeHomeId || config.homeId || '';
+      const deviceId = device.deviceId || device.id;
+      if (!authToken || !targetHomeId) return false;
+
+      if (device.installationStatus === 'proposed') {
+        setLastEvent(`${device.name} is proposed (not yet installed)`);
+        return false;
+      }
+
+      const { action, parameters } = getActionForDevice(device, nextOn, nextLevel);
+
+      setConfig((prev) => ({
+        ...prev,
+        devices: prev.devices.map((d) =>
+          d.id === device.id ? { ...d, syncState: 'pending', lastError: undefined } : d
+        ),
+      }));
+      setLastEvent(`Sending ${action} to ${device.name}…`);
+
+      try {
+        const prefix = getCloudOriginPrefix();
+        const res = await fetch(
+          `${prefix}/api/homes/${encodeURIComponent(targetHomeId)}/devices/${encodeURIComponent(deviceId)}/action`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${authToken}`,
+            },
+            body: JSON.stringify({ action, parameters }),
+          }
+        );
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          setConfig((prev) => ({
+            ...prev,
+            devices: prev.devices.map((d) =>
+              d.id === device.id
+                ? { ...d, syncState: 'failed', lastError: data.error || `HTTP ${res.status}` }
+                : d
+            ),
+          }));
+          setLastEvent(`${device.name}: ${data.error || 'Command failed'}`);
+          return false;
+        }
+
+        const confirmedState = data.state;
+        setConfig((prev) => ({
+          ...prev,
+          devices: prev.devices.map((d) =>
+            d.id === device.id
+              ? {
+                  ...d,
+                  on: confirmedState ? Boolean(confirmedState.on) : nextOn,
+                  level:
+                    confirmedState && typeof confirmedState.level === 'number'
+                      ? confirmedState.level
+                      : d.level,
+                  syncState: data.confirmed ? 'confirmed' : 'unavailable',
+                  lastError: undefined,
+                }
+              : d
+          ),
+        }));
+        setLastEvent(
+          data.confirmed
+            ? `${device.name} confirmed ${confirmedState?.on ? 'ON' : 'OFF'}`
+            : `${device.name} command sent (awaiting confirmation)`
+        );
+        return true;
+      } catch {
+        setConfig((prev) => ({
+          ...prev,
+          devices: prev.devices.map((d) =>
+            d.id === device.id
+              ? { ...d, syncState: 'failed', lastError: 'Network error reaching hub' }
+              : d
+          ),
+        }));
+        setLastEvent(`${device.name}: Hub unreachable`);
+        return false;
+      }
+    },
+    [activeHomeId, authToken, config.homeId]
   );
 
   const toggleDevice = useCallback(
     (deviceId: string) => {
+      const target = config.devices.find((d) => d.id === deviceId);
+      if (!target) return;
+
+      if (liveMode) {
+        void sendLiveDeviceCommand(target, !target.on, target.level);
+        return;
+      }
+
+      // Demo simulation mode
       setConfig((prev) => {
-        const target = prev.devices.find((d) => d.id === deviceId);
-        if (!target) return prev;
         const nextOn = !target.on;
-        publishDeviceCommand(target, nextOn, target.level);
-        setLastEvent(`${target.name} turned ${nextOn ? 'ON' : 'OFF'}`);
+        setLastEvent(`${target.name} turned ${nextOn ? 'ON' : 'OFF'} (Demo)`);
         return {
           ...prev,
           devices: prev.devices.map((d) => (d.id === deviceId ? { ...d, on: nextOn } : d)),
         };
       });
     },
-    [publishDeviceCommand]
+    [config.devices, liveMode, sendLiveDeviceCommand]
   );
 
   const setDeviceLevel = useCallback(
     (deviceId: string, level: number) => {
-      setConfig((prev) => {
-        const target = prev.devices.find((d) => d.id === deviceId);
-        if (!target) return prev;
-        publishDeviceCommand(target, target.on, level);
-        return {
-          ...prev,
-          devices: prev.devices.map((d) => (d.id === deviceId ? { ...d, level } : d)),
-        };
-      });
+      const target = config.devices.find((d) => d.id === deviceId);
+      if (!target) return;
+      if (liveMode) {
+        void sendLiveDeviceCommand(target, target.on, level);
+        return;
+      }
+      setConfig((prev) => ({
+        ...prev,
+        devices: prev.devices.map((d) => (d.id === deviceId ? { ...d, level } : d)),
+      }));
     },
-    [publishDeviceCommand]
+    [config.devices, liveMode, sendLiveDeviceCommand]
   );
 
   const applyScene = useCallback(
     (scene: 'all_off' | 'evening' | 'night' | 'showcase') => {
-      setConfig((prev) => {
-        const updated = prev.devices.map((d) => {
-          let nextOn = d.on;
-          let nextLevel = d.level;
+      const computeTarget = (d: SmartDevice) => {
+        let nextOn = d.on;
+        let nextLevel = d.level;
+        if (scene === 'all_off') {
+          nextOn = false;
+        } else if (scene === 'evening') {
+          nextOn =
+            d.type === 'light' ||
+            d.type === 'strip' ||
+            (d.type === 'fan' && d.floor === 1);
+          if (d.floor === 2 && d.room.includes('Master')) nextOn = false;
+          if (d.type === 'light' || d.type === 'strip') nextLevel = 80;
+        } else if (scene === 'night') {
+          nextOn =
+            d.type === 'ac' ||
+            d.type === 'strip' ||
+            (d.type === 'fan' && d.floor >= 1);
+          if (d.type === 'strip') nextLevel = 35;
+        } else if (scene === 'showcase') {
+          nextOn = true;
+          if (d.type === 'light' || d.type === 'strip') nextLevel = 100;
+        }
+        return { nextOn, nextLevel };
+      };
 
-          if (scene === 'all_off') {
-            nextOn = false;
-          } else if (scene === 'evening') {
-            nextOn =
-              d.type === 'light' ||
-              d.type === 'strip' ||
-              (d.type === 'fan' && d.floor === 1);
-            if (d.floor === 2 && d.room.includes('Master')) nextOn = false;
-            if (d.type === 'light' || d.type === 'strip') nextLevel = 80;
-          } else if (scene === 'night') {
-            nextOn =
-              d.type === 'ac' ||
-              d.type === 'strip' ||
-              (d.type === 'fan' && d.floor >= 1);
-            if (d.type === 'strip') nextLevel = 35;
-          } else if (scene === 'showcase') {
-            nextOn = true;
-            if (d.type === 'light' || d.type === 'strip') nextLevel = 100;
-          }
+      const labels: Record<typeof scene, string> = {
+        all_off: 'All Off Scene Activated',
+        evening: 'Evening Lounge Scene Activated',
+        night: 'Night Sanctuary Scene Activated',
+        showcase: 'Architectural Showcase Activated',
+      };
 
-          publishDeviceCommand(d, nextOn, nextLevel);
+      if (liveMode) {
+        config.devices
+          .filter((d) => d.installationStatus === 'installed' && d.entityId)
+          .forEach((d) => {
+            const { nextOn, nextLevel } = computeTarget(d);
+            void sendLiveDeviceCommand(d, nextOn, nextLevel);
+          });
+        setLastEvent(`${labels[scene]} (Sending to installed devices)`);
+        return;
+      }
+
+      setConfig((prev) => ({
+        ...prev,
+        devices: prev.devices.map((d) => {
+          const { nextOn, nextLevel } = computeTarget(d);
           return { ...d, on: nextOn, level: nextLevel };
-        });
-
-        const labels: Record<typeof scene, string> = {
-          all_off: 'All Off Scene Activated',
-          evening: 'Evening Lounge Scene Activated',
-          night: 'Night Sanctuary Scene Activated',
-          showcase: 'Architectural Showcase Activated',
-        };
-        setLastEvent(labels[scene]);
-        return { ...prev, devices: updated };
-      });
+        }),
+      }));
+      setLastEvent(labels[scene]);
     },
-    [publishDeviceCommand]
+    [config.devices, liveMode, sendLiveDeviceCommand]
   );
 
   const addDevice = useCallback((device: Omit<SmartDevice, 'id' | 'lqi'>) => {
+    const id = `dev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
     const newDev: SmartDevice = {
       ...device,
-      id: `dev-${Date.now()}`,
+      id,
+      deviceId: device.deviceId || id,
+      installationStatus: device.installationStatus || 'proposed',
+      integration: 'home_assistant',
+      syncState: 'idle',
       lqi: 215,
     };
     setConfig((prev) => ({
@@ -557,19 +707,25 @@ export function useSmartHomeBridge() {
     let nextDevices = convertCadDevicesToSmartDevices(bp);
     if (nextDevices.length === 0 && floorLayers.length > 0) {
       const b = getBlueprintBounds(bp);
-      nextDevices = floorLayers.map((fl, idx) => ({
-        id: `auto-light-${fl.id}`,
-        name: `${fl.name} Main Light`,
-        room: fl.name,
-        floor: idx,
-        type: 'light',
-        on: true,
-        level: 100,
-        wattage: 30,
-        zigbeeTopic: `zigbee2mqtt/floor_${idx}_light`,
-        lqi: 220,
-        position: { x: Number(b.cx.toFixed(2)), z: Number(b.cz.toFixed(2)) },
-      }));
+      nextDevices = floorLayers.map((fl, idx) => {
+        const id = `dev_auto_${fl.id}`;
+        return {
+          id,
+          deviceId: id,
+          name: `${fl.name} Main Light`,
+          room: fl.name,
+          floor: idx,
+          type: 'light',
+          on: true,
+          level: 100,
+          wattage: 30,
+          zigbeeTopic: `zigbee2mqtt/floor_${idx}_light`,
+          lqi: 220,
+          installationStatus: 'proposed',
+          syncState: 'idle',
+          position: { x: Number(b.cx.toFixed(2)), z: Number(b.cz.toFixed(2)) },
+        };
+      });
     }
 
     setConfig((prev) => ({
@@ -582,8 +738,75 @@ export function useSmartHomeBridge() {
     setLastEvent(`Loaded 3D Model from CAD: ${bp.projectName || 'Custom Blueprint'}`);
   }, []);
 
+  // Installer-only Home Assistant entity discovery & mapping
+  const fetchHaEntities = useCallback(
+    async (adminToken: string): Promise<HomeAssistantEntitySummary[]> => {
+      const prefix = getCloudOriginPrefix();
+      const res = await fetch(`${prefix}/api/hub/entities`, {
+        headers: { 'X-Admin-Token': adminToken },
+        cache: 'no-store',
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      return (data.entities || []) as HomeAssistantEntitySummary[];
+    },
+    []
+  );
+
+  const saveDeviceMappings = useCallback(
+    async (
+      homeId: string,
+      updates: Array<{
+        deviceId: string;
+        displayName: string;
+        roomId: string;
+        deviceType: string;
+        floor: number;
+        entityId: string;
+        installationStatus: InstallationStatus;
+      }>,
+      adminToken: string
+    ) => {
+      const prefix = getCloudOriginPrefix();
+      const res = await fetch(`${prefix}/api/homes/${encodeURIComponent(homeId)}/mappings`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Admin-Token': adminToken,
+        },
+        body: JSON.stringify({ mappings: updates }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+      // Sync local config state with saved mapping metadata
+      setConfig((prev) => {
+        const byId = new Map(updates.map((u) => [u.deviceId, u]));
+        return {
+          ...prev,
+          homeId,
+          devices: prev.devices.map((d) => {
+            const u = byId.get(d.deviceId || d.id);
+            return u
+              ? {
+                  ...d,
+                  deviceId: u.deviceId,
+                  entityId: u.entityId,
+                  installationStatus: u.installationStatus,
+                  integration: 'home_assistant',
+                }
+              : d;
+          }),
+        };
+      });
+      setLastEvent(`Saved ${updates.length} device mapping(s) to ${homeId}`);
+      return data;
+    },
+    []
+  );
+
   const applyCloudProjectPayload = useCallback(
-    (data: Record<string, unknown>, hubParam: string | null) => {
+    (data: Record<string, unknown>) => {
       const hc = (data.homeConfig || {}) as Partial<HomeConfig>;
       const bp = (data.aiBlueprint || hc.cadBlueprint) as CadBlueprint | undefined;
       const incomingUpdatedAt = Number(data.updatedAt) || 0;
@@ -595,52 +818,50 @@ export function useSmartHomeBridge() {
             const old = prevDeviceMap.get(nd.id);
             return old ? { ...nd, on: old.on, level: old.level } : nd;
           });
-          return {
+          return stripSecretsFromConfig({
             ...hc,
             homeName: String(data.homeName || hc.homeName || prev.homeName),
             customerName: String(data.customerName || hc.customerName || prev.customerName),
-            hubUrl: hubParam || String(data.remoteHubUrl || data.localHubUrl || hc.hubUrl || ''),
+            hubUrl: String(data.remoteHubUrl || data.localHubUrl || hc.hubUrl || ''),
             localHubUrl: String(data.localHubUrl ?? hc.localHubUrl ?? ''),
             remoteHubUrl: String(data.remoteHubUrl ?? hc.remoteHubUrl ?? ''),
-            hubToken: String(data.hubToken ?? hc.hubToken ?? ''),
             updatedAt: incomingUpdatedAt,
             cadBlueprint: hc.cadBlueprint!,
             rooms: hc.rooms || prev.rooms,
             devices: mergedDevices,
-          };
+          });
         });
         setLastEvent(`Loaded ${String(data.homeName || hc.homeName || 'Customer Home')}`);
       } else if (bp && Array.isArray(bp.layers)) {
         importCadBlueprint(bp);
-        setConfig((prev) => ({
-          ...prev,
-          homeName: String(data.homeName || bp.projectName || prev.homeName),
-          customerName: String(data.customerName || prev.customerName),
-          hubUrl: hubParam || String(data.remoteHubUrl || data.localHubUrl || prev.hubUrl || ''),
-          localHubUrl: String(data.localHubUrl ?? prev.localHubUrl ?? ''),
-          remoteHubUrl: String(data.remoteHubUrl ?? prev.remoteHubUrl ?? ''),
-          hubToken: String(data.hubToken ?? prev.hubToken ?? ''),
-          updatedAt: incomingUpdatedAt,
-        }));
+        setConfig((prev) =>
+          stripSecretsFromConfig({
+            ...prev,
+            homeName: String(data.homeName || bp.projectName || prev.homeName),
+            customerName: String(data.customerName || prev.customerName),
+            hubUrl: String(data.remoteHubUrl || data.localHubUrl || prev.hubUrl || ''),
+            localHubUrl: String(data.localHubUrl ?? prev.localHubUrl ?? ''),
+            remoteHubUrl: String(data.remoteHubUrl ?? prev.remoteHubUrl ?? ''),
+            updatedAt: incomingUpdatedAt,
+          })
+        );
       }
     },
     [importCadBlueprint]
   );
 
-  // Fetch customer project from API (/api/projects/:slug) or fallback to static /homes/:slug.json
+  // Fetch customer project using header-based X-Home-Pin (never ?pin= in URL)
   const fetchCustomerProject = useCallback(
     async (slug: string, pinOverride?: string, cloudBaseOverride?: string): Promise<boolean> => {
       const cloudPrefix = cloudBaseOverride ?? getCloudOriginPrefix();
-      const urlParams = new URLSearchParams(window.location.search);
-      const hubParam = urlParams.get('hub');
       const pinKey = `aura_home_pin_${slug}`;
-      const pin = (pinOverride ?? localStorage.getItem(pinKey) ?? urlParams.get('pin') ?? '').trim();
+      const pin = (pinOverride ?? sessionStorage.getItem(pinKey) ?? '').trim();
 
       try {
-        const apiUrl = `${cloudPrefix}/api/projects/${encodeURIComponent(slug)}${
-          pin ? `?pin=${encodeURIComponent(pin)}` : ''
-        }`;
-        const res = await fetch(apiUrl, { cache: 'no-store' });
+        const headers: Record<string, string> = {};
+        if (pin) headers['X-Home-Pin'] = pin;
+        const apiUrl = `${cloudPrefix}/api/projects/${encodeURIComponent(slug)}`;
+        const res = await fetch(apiUrl, { headers, cache: 'no-store' });
         const ct = res.headers.get('content-type') || '';
         if (res.ok && ct.includes('application/json')) {
           const data = (await res.json()) as Record<string, unknown>;
@@ -653,9 +874,9 @@ export function useSmartHomeBridge() {
             });
             return false;
           }
-          if (pin) localStorage.setItem(pinKey, pin);
+          if (pin) sessionStorage.setItem(pinKey, pin);
           setPinPrompt(null);
-          applyCloudProjectPayload(data, hubParam);
+          applyCloudProjectPayload(data);
           return true;
         }
       } catch {
@@ -669,13 +890,10 @@ export function useSmartHomeBridge() {
           const data = await staticRes.json();
           if (!hasLocalSaveRef.current) {
             if (data.cadBlueprint && Array.isArray(data.devices)) {
-              const loaded = data as HomeConfig;
-              if (hubParam) loaded.hubUrl = hubParam;
-              setConfig(loaded);
-              setLastEvent(`Loaded ${loaded.homeName}`);
+              setConfig(stripSecretsFromConfig(data as HomeConfig));
+              setLastEvent(`Loaded ${(data as HomeConfig).homeName}`);
             } else if (data.layers && (data.walls || data.lines)) {
               importCadBlueprint(data as CadBlueprint);
-              if (hubParam) setConfig((prev) => ({ ...prev, hubUrl: hubParam }));
             }
           }
           return true;
@@ -711,84 +929,45 @@ export function useSmartHomeBridge() {
     return () => window.removeEventListener('hashchange', loadFromHash);
   }, [importCadBlueprint]);
 
-  // Load & sync dedicated customer profile when ?home=<slug> (or native linked home) is active
+  // Load dedicated customer profile when ?home=<slug> is active
   useEffect(() => {
     if (!customerSlug || window.location.hash.startsWith('#cad=')) return;
     fetchCustomerProject(customerSlug);
   }, [customerSlug, fetchCustomerProject]);
 
-  // PC <-> Phone live LAN sync via Vite middleware (active only on local dev server without ?home=)
+  // Desktop App iframe bridge: receive currently opened project's 3D blueprint
   useEffect(() => {
-    if (customerSlug) return;
-    let active = true;
-    const syncInitial = async () => {
-      if (window.location.hash.startsWith('#cad=')) return;
-      try {
-        const res = await fetch('/api/sync/home');
-        if (!res.ok || !active) return;
-        const ct = res.headers.get('content-type') || '';
-        if (!ct.includes('application/json')) return;
-        const json = await res.json();
-        if (!json.empty && json.data && typeof json.updatedAt === 'number') {
-          if (!hasLocalSaveRef.current || json.updatedAt > lastSyncUpdatedAtRef.current) {
-            suppressNextPushRef.current = true;
-            lastSyncUpdatedAtRef.current = json.updatedAt;
-            const incoming = json.data as HomeConfig;
-            setConfig((prev) => ({
-              ...incoming,
-              cadBlueprint:
-                JSON.stringify(prev.cadBlueprint) === JSON.stringify(incoming.cadBlueprint)
-                  ? prev.cadBlueprint
-                  : incoming.cadBlueprint,
-            }));
-            setLastEvent(`Synced PC Design (${incoming.homeName || 'Home'})`);
-            return;
-          }
+    if (window.parent === window) return;
+    const handleMessage = (event: MessageEvent) => {
+      const msg = event.data;
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'aura-load-blueprint') {
+        const bp = msg.aiBlueprint as CadBlueprint | undefined;
+        if (bp && Array.isArray(bp.layers)) {
+          importCadBlueprint(bp);
         }
-        if (!hasLocalSaveRef.current) {
-          const cadRes = await fetch('/api/sync/cad');
-          if (cadRes.ok && active) {
-            const cadJson = await cadRes.json();
-            if (cadJson?.data?.aiBlueprint) {
-              importCadBlueprint(cadJson.data.aiBlueprint as CadBlueprint);
-            }
-          }
-        }
-      } catch {
-        // ignore in standalone static builds
+        setConfig((prev) => ({
+          ...prev,
+          homeName: String(msg.homeName || bp?.projectName || prev.homeName),
+          customerName: String(msg.customerName || prev.customerName),
+          homeId: String(msg.homeId || prev.homeId || ''),
+        }));
       }
     };
-    syncInitial();
+    window.addEventListener('message', handleMessage);
+    window.parent.postMessage({ type: 'aura-3d-ready' }, '*');
+    return () => window.removeEventListener('message', handleMessage);
+  }, [importCadBlueprint]);
 
-    const timer = window.setInterval(async () => {
-      try {
-        const res = await fetch(`/api/sync/home?since=${lastSyncUpdatedAtRef.current}`);
-        if (!res.ok || !active) return;
-        const ct = res.headers.get('content-type') || '';
-        if (!ct.includes('application/json')) return;
-        const json = await res.json();
-        if (!json.unchanged && !json.empty && json.data && json.updatedAt > lastSyncUpdatedAtRef.current) {
-          suppressNextPushRef.current = true;
-          lastSyncUpdatedAtRef.current = json.updatedAt;
-          const incoming = json.data as HomeConfig;
-          setConfig((prev) => ({
-            ...incoming,
-            cadBlueprint:
-              JSON.stringify(prev.cadBlueprint) === JSON.stringify(incoming.cadBlueprint)
-                ? prev.cadBlueprint
-                : incoming.cadBlueprint,
-          }));
-        }
-      } catch {
-        // ignore
-      }
-    }, 2500);
-
+  // Cleanup WS on unmount
+  useEffect(() => {
     return () => {
-      active = false;
-      window.clearInterval(timer);
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
+      }
     };
-  }, [customerSlug, importCadBlueprint]);
+  }, []);
 
   const linkHomeFromCode = useCallback(
     async (inputUrlOrSlug: string, pin?: string) => {
@@ -814,6 +993,8 @@ export function useSmartHomeBridge() {
   );
 
   const resetToDefault = useCallback(() => {
+    lastSyncUpdatedAtRef.current = 0;
+    suppressNextPushRef.current = false;
     setConfig(DEFAULT_HOME_CONFIG);
     setLastEvent('Reset to Customer Home Blueprint');
   }, []);
@@ -822,6 +1003,11 @@ export function useSmartHomeBridge() {
     config,
     setConfig,
     customerSlug,
+    liveMode,
+    authUser,
+    authorizedHomes,
+    activeHomeId,
+    hubStatus,
     connectionStatus,
     connectionMode,
     mixedContentBlocked,
@@ -829,15 +1015,18 @@ export function useSmartHomeBridge() {
     pinPrompt,
     submitPin: (pin: string) =>
       pinPrompt ? fetchCustomerProject(pinPrompt.slug, pin) : Promise.resolve(false),
+    login,
+    logout,
+    selectHome,
     linkHomeFromCode,
-    connectToHub,
-    reconnectNow: () =>
-      connectWithFailover({
-        hubUrl: config.hubUrl,
-        localHubUrl: config.localHubUrl,
-        remoteHubUrl: config.remoteHubUrl,
-        hubToken: config.hubToken,
-      }),
+    connectToHub: () => {
+      if (activeHomeId && authToken) connectBackendWs(activeHomeId, authToken);
+    },
+    reconnectNow: () => {
+      if (activeHomeId && authToken) connectBackendWs(activeHomeId, authToken);
+    },
+    fetchHaEntities,
+    saveDeviceMappings,
     toggleDevice,
     setDeviceLevel,
     applyScene,

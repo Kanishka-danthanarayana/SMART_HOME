@@ -1,0 +1,59 @@
+{
+  "name": "aura-smart-home-desktop",
+  "version": "1.0.0",
+  "description": "AURA Smart Home Studio — Desktop 2D CAD, 3D Digital Twin & Intel Hub Deploy Manager",
+  "main": "main.cjs",
+  "private": true,
+  "scripts": {
+    "dev": "electron .",
+    "make-icon": "node scripts/make-icon.mjs",
+    "build": "node scripts/make-icon.mjs && electron-builder --win portable dir"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "electron": "30.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.aurasmart.studio",
+    "productName": "AURA Smart Home Studio",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "mockHa.mjs",
+      "shell/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      { "from": "../dist", "to": "dist" },
+      {
+        "from": "../server",
+        "to": "server",
+        "filter": ["**/*", "!tests/**/*", "!tests"]
+      },
+      { "from": "../shared", "to": "shared" },
+      { "from": "../scripts/migrate-bundle.mjs", "to": "scripts/migrate-bundle.mjs" },
+      { "from": "../scripts/deploy-hub-folder.mjs", "to": "scripts/deploy-hub-folder.mjs" },
+      { "from": "../docker-compose.yml", "to": "docker-compose.yml" },
+      { "from": "../.env.example", "to": ".env.example" },
+      { "from": "../ha-addon", "to": "ha-addon" }
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "signAndEditExecutable": false,
+      "target": [
+        { "target": "portable", "arch": ["x64"] },
+        { "target": "dir", "arch": ["x64"] }
+      ]
+    },
+    "portable": {
+      "artifactName": "AURA-Smart-Home-Studio.exe"
+    }
+  }
+}

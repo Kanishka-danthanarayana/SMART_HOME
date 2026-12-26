@@ -2,19 +2,20 @@ import {
   PagesEnv,
   ProjectRow,
   ensureProjectsSchema,
-  isAuthorizedAdmin,
   jsonResponse,
+  requireAdminResponse,
   sanitizeSlug,
 } from './_shared';
 
 export const onRequestGet = async (context: { request: Request; env: PagesEnv }) => {
   const { request, env } = context;
-  if (!isAuthorizedAdmin(request, env)) {
-    return jsonResponse({ error: 'Unauthorized — invalid Admin Token' }, 401);
-  }
+  const authErr = requireAdminResponse(request, env);
+  if (authErr) return authErr;
   if (!env.DB) {
     return jsonResponse({ error: 'Cloudflare D1 binding "DB" is not configured' }, 503);
   }
+
+  const includeSecrets = request.headers.get('X-Include-Secrets') === '1';
 
   await ensureProjectsSchema(env.DB);
   const { results } = await env.DB.prepare('SELECT * FROM projects ORDER BY updated_at DESC').all<ProjectRow>();
@@ -25,8 +26,7 @@ export const onRequestGet = async (context: { request: Request; env: PagesEnv })
     homeName: row.home_name,
     localHubUrl: row.local_hub_url,
     remoteHubUrl: row.remote_hub_url,
-    hubToken: row.hub_token,
-    pin: row.pin,
+    ...(includeSecrets ? { hubToken: row.hub_token, pin: row.pin } : { hasHubSecret: Boolean(row.hub_token), hasPin: Boolean(row.pin) }),
     cadProject: JSON.parse(row.cad_project_json || '{}'),
     aiBlueprint: JSON.parse(row.ai_blueprint_json || '{}'),
     homeConfig: JSON.parse(row.home_config_json || '{}'),
@@ -36,15 +36,15 @@ export const onRequestGet = async (context: { request: Request; env: PagesEnv })
   return jsonResponse({
     schema: 'aura-projects-backup-v1',
     exportedAt: Date.now(),
+    secretsIncluded: includeSecrets,
     projects,
   });
 };
 
 export const onRequestPost = async (context: { request: Request; env: PagesEnv }) => {
   const { request, env } = context;
-  if (!isAuthorizedAdmin(request, env)) {
-    return jsonResponse({ error: 'Unauthorized — invalid Admin Token' }, 401);
-  }
+  const authErr = requireAdminResponse(request, env);
+  if (authErr) return authErr;
   if (!env.DB) {
     return jsonResponse({ error: 'Cloudflare D1 binding "DB" is not configured' }, 503);
   }
@@ -67,8 +67,8 @@ export const onRequestPost = async (context: { request: Request; env: PagesEnv }
         home_name = excluded.home_name,
         local_hub_url = excluded.local_hub_url,
         remote_hub_url = excluded.remote_hub_url,
-        hub_token = excluded.hub_token,
-        pin = excluded.pin,
+        hub_token = CASE WHEN excluded.hub_token != '' THEN excluded.hub_token ELSE projects.hub_token END,
+        pin = CASE WHEN excluded.pin != '' THEN excluded.pin ELSE projects.pin END,
         cad_project_json = excluded.cad_project_json,
         ai_blueprint_json = excluded.ai_blueprint_json,
         home_config_json = excluded.home_config_json,

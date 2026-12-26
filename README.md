@@ -3,7 +3,20 @@
 AURA Smart Home combines:
 - **2D CAD Studio (`/cad/`, in `cad-app/`)** — Draw multi-floor architectural plans, split-level floor zones, staircases, stacked multi-tier roofs, poles, custom slabs, and smart devices, with live 3D preview and customer project management.
 - **3D Smart Home Customer App (`/`, in `src/`)** — Interactive 3D architectural home visualization with procedural PBR materials, day/night lighting, realistic room-occluded lighting, offline PWA support (`public/sw.js`), and automatic local Wi-Fi / remote hub failover.
-- **Cloudflare Pages Functions + D1 (`functions/api/`)** & **Local Hub Bridge / Fallback Server (`server/index.js`)**.
+- **Cloudflare Pages Functions + D1 (`functions/api/`)** & **AURA Hub Bridge Server (`server/index.js`)** targeting **Home Assistant OS** on **Intel N100 Mini PC + mini UPS** or **Raspberry Pi 5 + case + official PSU + SSD + mini UPS**.
+- **Home Assistant Add-on Packaging (`ha-addon/`)** (`amd64` + `aarch64`) & **1-Click BOM / Quotation Generator** inside `/cad/`.
+
+> See [docs/LAPTOP_TO_INTEL_HUB.md](docs/LAPTOP_TO_INTEL_HUB.md) to run identically on your **Windows laptop today** and swap to a customer **Intel Mini PC** with zero code changes, and [docs/DEPLOYMENT_N100_PI5.md](docs/DEPLOYMENT_N100_PI5.md) for the full commercial commissioning checklist.
+
+## Laptop Quick Start (Zero Hardware Needed)
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/start-hub.ps1 -MockHA
+```
+
+## Automated Tests
+```powershell
+npm run test:server
+```
 
 ---
 

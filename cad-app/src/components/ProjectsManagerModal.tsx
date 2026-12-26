@@ -476,7 +476,7 @@ export const ProjectsManagerModal: React.FC<ProjectsManagerModalProps> = ({
 
             <div className="p-3 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2.5 text-xs">
               <p className="text-[11px] font-semibold text-slate-300">
-                Orange Pi Zero 3W Endpoints (Auto Local ↔ Internet Failover)
+                Home Assistant Hub Endpoints (Intel N100 Mini PC / Raspberry Pi 5)
               </p>
               <div>
                 <label className="text-[11px] text-emerald-300 block mb-1 flex items-center gap-1">
@@ -503,12 +503,14 @@ export const ProjectsManagerModal: React.FC<ProjectsManagerModalProps> = ({
                 />
               </div>
               <div>
-                <label className="text-[11px] text-slate-400 block mb-1">Hub Auth Token (Optional)</label>
+                <label className="text-[11px] text-slate-400 block mb-1">
+                  Server-Side Hub Secret (Optional — never sent to browsers)
+                </label>
                 <input
-                  type="text"
+                  type="password"
                   value={hubToken}
                   onChange={(e) => setHubToken(e.target.value)}
-                  placeholder="Matches Orange Pi HUB_TOKEN"
+                  placeholder="Stored securely on server only"
                   className="w-full px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 font-mono text-slate-200 outline-none focus:border-amber-400"
                 />
               </div>

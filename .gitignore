@@ -13,6 +13,14 @@ cad-app/dist/
 .dev.vars
 server/projects-db.json
 projects-db.json
+data/
+shared/sync/hub-state.json
+shared/sync/projects-db.json
+*.hub-bundle.json
+
+# Desktop builds
+desktop/node_modules/
+desktop/release/
 
 # Environment & editor/OS files
 .env

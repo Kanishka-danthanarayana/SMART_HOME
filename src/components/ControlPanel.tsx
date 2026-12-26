@@ -8,6 +8,8 @@ import {
   Tv,
   ChevronUp,
   ChevronDown,
+  Loader2,
+  AlertTriangle,
 } from 'lucide-react';
 import { FloorLevel, SmartDevice } from '../types';
 
@@ -15,6 +17,7 @@ interface ControlPanelProps {
   devices: SmartDevice[];
   floorNames?: string[];
   selectedDeviceId: string | null;
+  liveMode?: boolean;
   onSelectDevice: (id: string) => void;
   onToggleDevice: (id: string) => void;
   onSetLevel: (id: string, level: number) => void;
@@ -24,6 +27,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   devices,
   floorNames = ['Ground Floor', '1st Floor', '2nd Floor'],
   selectedDeviceId,
+  liveMode = false,
   onSelectDevice,
   onToggleDevice,
 }) => {
@@ -44,6 +48,9 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   });
 
   const getIcon = (dev: SmartDevice) => {
+    if (dev.syncState === 'pending') {
+      return <Loader2 className="w-4 h-4 animate-spin text-amber-300" />;
+    }
     if (dev.type === 'fan')
       return <Fan className={`w-4 h-4 ${dev.on ? 'animate-spin text-violet-300' : 'text-stone-500'}`} />;
     if (dev.type === 'ac')
@@ -53,6 +60,38 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
     if (dev.type === 'strip')
       return <Sparkles className={`w-4 h-4 ${dev.on ? 'text-gold-300' : 'text-stone-500'}`} />;
     return <Lightbulb className={`w-4 h-4 ${dev.on ? 'text-gold-300' : 'text-stone-500'}`} />;
+  };
+
+  const renderStatusLabel = (dev: SmartDevice) => {
+    if (dev.installationStatus === 'proposed' && liveMode) {
+      return (
+        <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-slate-700/60 text-slate-300 border border-slate-600/50">
+          Proposed
+        </span>
+      );
+    }
+    if (dev.syncState === 'pending') {
+      return <span className="text-[11px] text-amber-300">Pending…</span>;
+    }
+    if (dev.syncState === 'failed') {
+      return (
+        <span
+          className="inline-flex items-center gap-1 text-[10px] text-rose-300"
+          title={dev.lastError || 'Command failed'}
+        >
+          <AlertTriangle className="w-3 h-3" /> Failed
+        </span>
+      );
+    }
+    if (dev.syncState === 'unavailable') {
+      return <span className="text-[10px] text-rose-300/90">Unavailable</span>;
+    }
+    return (
+      <span className="text-[11px] text-stone-400">
+        {dev.on ? 'On' : 'Off'}
+        {dev.installationStatus === 'proposed' ? ' • Design' : ''}
+      </span>
+    );
   };
 
   return (
@@ -123,13 +162,16 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             <div className="space-y-2">
               {roomDevices.map((dev) => {
                 const isSelected = selectedDeviceId === dev.id;
+                const isProposedBlocked = liveMode && dev.installationStatus === 'proposed';
                 return (
                   <div
                     key={dev.id}
                     onClick={() => onSelectDevice(dev.id)}
                     className={`rounded-xl p-3.5 cursor-pointer ${
                       dev.on ? 'luxury-card-active' : 'luxury-card'
-                    } ${isSelected ? 'ring-1 ring-gold-300/50' : ''}`}
+                    } ${isSelected ? 'ring-1 ring-gold-300/50' : ''} ${
+                      isProposedBlocked ? 'opacity-70' : ''
+                    }`}
                   >
                     <div className="flex items-center justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
@@ -144,20 +186,26 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                           <p className="text-sm font-medium text-stone-100 truncate">
                             {dev.name}
                           </p>
-                          <p className="text-[11px] text-stone-400">
-                            {dev.on ? 'On' : 'Off'}
-                          </p>
+                          <div className="mt-0.5">{renderStatusLabel(dev)}</div>
                         </div>
                       </div>
 
                       <button
                         type="button"
+                        disabled={dev.syncState === 'pending' || isProposedBlocked}
+                        title={
+                          isProposedBlocked
+                            ? 'Proposed device — not physically installed yet'
+                            : `Toggle ${dev.name}`
+                        }
                         onClick={(e) => {
                           e.stopPropagation();
                           onToggleDevice(dev.id);
                         }}
-                        className={`w-9 h-9 rounded-full flex items-center justify-center transition-all shrink-0 ${
-                          dev.on
+                        className={`w-9 h-9 rounded-full flex items-center justify-center transition-all shrink-0 disabled:opacity-45 disabled:cursor-not-allowed ${
+                          dev.syncState === 'failed' || dev.syncState === 'unavailable'
+                            ? 'bg-rose-500/20 text-rose-300 border border-rose-400/40'
+                            : dev.on
                             ? 'bg-gold-400 text-[#090a0f] shadow-[0_0_18px_rgba(232,199,135,0.45)]'
                             : 'bg-white/[0.07] text-stone-400 hover:bg-white/15 hover:text-white'
                         }`}

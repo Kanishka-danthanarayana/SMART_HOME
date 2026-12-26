@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -24,25 +25,173 @@ function readDb(storePath) {
 function writeDb(storePath, db) {
   const dir = path.dirname(storePath);
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(storePath, JSON.stringify(db, null, 2), 'utf-8');
+  const tmpPath = `${storePath}.${process.pid}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(db, null, 2), 'utf-8');
+  fs.renameSync(tmpPath, storePath);
+}
+
+function constantTimeEqual(a, b) {
+  const da = crypto.createHash('sha256').update(String(a || '')).digest();
+  const db = crypto.createHash('sha256').update(String(b || '')).digest();
+  return crypto.timingSafeEqual(da, db);
+}
+
+// Sliding-window failed PIN rate limiter (5 failures per IP+slug per 15 min)
+const pinAttempts = new Map();
+const PIN_WINDOW_MS = 15 * 60 * 1000;
+const PIN_MAX_FAILS = 5;
+
+function getClientKey(req, slug) {
+  const ip =
+    String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() ||
+    req.socket?.remoteAddress ||
+    'unknown';
+  return `${ip}::${slug}`;
+}
+
+function isPinRateLimited(key) {
+  const now = Date.now();
+  const entry = pinAttempts.get(key);
+  if (!entry) return false;
+  const recent = entry.filter((t) => now - t < PIN_WINDOW_MS);
+  if (recent.length === 0) {
+    pinAttempts.delete(key);
+    return false;
+  }
+  pinAttempts.set(key, recent);
+  return recent.length >= PIN_MAX_FAILS;
+}
+
+function recordPinFailure(key) {
+  const now = Date.now();
+  const recent = (pinAttempts.get(key) || []).filter((t) => now - t < PIN_WINDOW_MS);
+  recent.push(now);
+  pinAttempts.set(key, recent);
+}
+
+function clearPinFailures(key) {
+  pinAttempts.delete(key);
+}
+
+const VALID_STAGES = ['survey', 'cad', 'mapping', 'quote', 'install', 'deploy', 'handover'];
+
+function computeProjectStats(row) {
+  const cad = row?.cadProject || {};
+  const bp = row?.aiBlueprint || {};
+  const lines = Array.isArray(cad.lines) ? cad.lines : [];
+  const wallCount =
+    lines.length > 0
+      ? lines.filter((l) => l.kind === 'wall').length
+      : Array.isArray(bp.walls)
+      ? bp.walls.length
+      : 0;
+  const devices = Array.isArray(cad.devices)
+    ? cad.devices
+    : Array.isArray(bp.smartDevices)
+    ? bp.smartDevices
+    : [];
+  const deviceCount = devices.length;
+  const installedDeviceCount = devices.filter((d) => d?.installationStatus === 'installed').length;
+  const layers = Array.isArray(cad.layers)
+    ? cad.layers
+    : Array.isArray(bp.layers)
+    ? bp.layers
+    : [];
+  const floorCount = layers.filter((l) => l.kind === 'floor').length;
+  const defaultStage = wallCount > 0 || deviceCount > 0 ? 'cad' : 'survey';
+  const stage = VALID_STAGES.includes(row?.stage) ? row.stage : defaultStage;
+  return { wallCount, deviceCount, installedDeviceCount, floorCount, stage };
+}
+
+export function summarizeProjectRow(row) {
+  const stats = computeProjectStats(row);
+  return {
+    slug: row.slug,
+    customerName: row.customerName || '',
+    homeName: row.homeName || row.slug,
+    phone: row.phone || '',
+    phone2: row.phone2 || '',
+    address: row.address || '',
+    notes: row.notes || '',
+    hardwareProfile: row.hardwareProfile || 'intel_micro_pc',
+    stage: stats.stage,
+    wallCount: stats.wallCount,
+    deviceCount: stats.deviceCount,
+    installedDeviceCount: stats.installedDeviceCount,
+    floorCount: stats.floorCount,
+    localHubUrl: row.localHubUrl || '',
+    remoteHubUrl: row.remoteHubUrl || '',
+    hasPin: Boolean(row.pin),
+    hasHubSecret: Boolean(row.hubToken),
+    updatedAt: row.updatedAt || 0,
+  };
+}
+
+export function readLocalProjects(storePath) {
+  const db = readDb(storePath);
+  return Object.values(db)
+    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+    .map(summarizeProjectRow);
+}
+
+export function getLocalProject(storePath, rawSlug) {
+  const slug = sanitizeSlug(rawSlug);
+  if (!slug) return null;
+  const db = readDb(storePath);
+  const row = db[slug];
+  if (!row) return null;
+  return {
+    ...summarizeProjectRow(row),
+    cadProject: row.cadProject || {},
+    aiBlueprint: row.aiBlueprint || {},
+    homeConfig: row.homeConfig || {},
+    quoteConfig: row.quoteConfig || null,
+  };
+}
+
+export function deleteLocalProject(storePath, rawSlug) {
+  const slug = sanitizeSlug(rawSlug);
+  if (!slug) return false;
+  const db = readDb(storePath);
+  if (!db[slug]) return false;
+  delete db[slug];
+  writeDb(storePath, db);
+  return true;
 }
 
 export function upsertLocalProject(storePath, item) {
   const slug = sanitizeSlug(item.slug || item.homeName || item.customerName || '');
   if (!slug) throw new Error('Project slug is required');
   const db = readDb(storePath);
+  const existing = db[slug];
   const updatedAt = Number(item.updatedAt) || Date.now();
+  const incomingToken = String(item.hubToken || '').trim();
+  const cadProject = item.cadProject !== undefined ? item.cadProject || {} : existing?.cadProject || {};
+  const aiBlueprint = item.aiBlueprint !== undefined ? item.aiBlueprint || {} : existing?.aiBlueprint || {};
+  const homeConfig = item.homeConfig !== undefined ? item.homeConfig || {} : existing?.homeConfig || {};
+  const quoteConfig = item.quoteConfig !== undefined ? item.quoteConfig : existing?.quoteConfig || null;
+  const rawStage = String(item.stage ?? existing?.stage ?? '').trim();
+  const provisional = { cadProject, aiBlueprint, stage: rawStage };
+  const stats = computeProjectStats(provisional);
+
   db[slug] = {
     slug,
-    customerName: String(item.customerName || '').trim(),
-    homeName: String(item.homeName || slug).trim(),
-    localHubUrl: String(item.localHubUrl || '').trim(),
-    remoteHubUrl: String(item.remoteHubUrl || '').trim(),
-    hubToken: String(item.hubToken || '').trim(),
-    pin: String(item.pin || '').trim(),
-    cadProject: item.cadProject || {},
-    aiBlueprint: item.aiBlueprint || {},
-    homeConfig: item.homeConfig || {},
+    customerName: String(item.customerName ?? existing?.customerName ?? '').trim(),
+    homeName: String(item.homeName ?? existing?.homeName ?? slug).trim(),
+    phone: String(item.phone ?? existing?.phone ?? '').trim(),
+    phone2: String(item.phone2 ?? existing?.phone2 ?? '').trim(),
+    address: String(item.address ?? existing?.address ?? '').trim(),
+    notes: String(item.notes ?? existing?.notes ?? '').trim(),
+    hardwareProfile: String(item.hardwareProfile ?? existing?.hardwareProfile ?? 'intel_micro_pc').trim(),
+    stage: stats.stage,
+    localHubUrl: String(item.localHubUrl ?? existing?.localHubUrl ?? '').trim(),
+    remoteHubUrl: String(item.remoteHubUrl ?? existing?.remoteHubUrl ?? '').trim(),
+    hubToken: incomingToken || String(existing?.hubToken || '').trim(),
+    pin: String(item.pin ?? existing?.pin ?? '').trim(),
+    cadProject,
+    aiBlueprint,
+    homeConfig,
+    quoteConfig,
     updatedAt,
   };
   writeDb(storePath, db);
@@ -53,13 +202,24 @@ function sendJson(res, status, data) {
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
   res.end(JSON.stringify(data));
 }
 
 function readBodyJson(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
-    req.on('data', (c) => chunks.push(Buffer.from(c)));
+    let bytes = 0;
+    const maxBytes = 10 * 1024 * 1024;
+    req.on('data', (c) => {
+      bytes += c.length;
+      if (bytes > maxBytes) {
+        reject(new Error('Payload too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(Buffer.from(c));
+    });
     req.on('end', () => {
       try {
         const text = Buffer.concat(chunks).toString('utf-8');
@@ -72,40 +232,77 @@ function readBodyJson(req) {
   });
 }
 
-function isAuthorizedAdmin(req, adminToken) {
+/**
+ * Fail-closed admin check unless caller explicitly passes allowInsecureDev: true.
+ */
+export function isAuthorizedAdmin(req, adminToken, { allowInsecureDev = false } = {}) {
   const expected = String(adminToken || '').trim();
-  if (!expected) return true;
+  if (!expected) return Boolean(allowInsecureDev);
   const auth = String(req.headers['authorization'] || '');
   const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
   const hdr = String(req.headers['x-admin-token'] || '').trim();
-  return bearer === expected || hdr === expected;
+  if (bearer && constantTimeEqual(bearer, expected)) return true;
+  if (hdr && constantTimeEqual(hdr, expected)) return true;
+  return false;
+}
+
+function checkAdminGate(req, res, adminToken, allowInsecureDev) {
+  const expected = String(adminToken || '').trim();
+  if (!expected && !allowInsecureDev) {
+    sendJson(res, 503, { error: 'Server misconfigured: ADMIN_TOKEN is required (fail-closed)' });
+    return false;
+  }
+  if (!isAuthorizedAdmin(req, adminToken, { allowInsecureDev })) {
+    sendJson(res, 401, { error: 'Unauthorized — invalid Admin Token' });
+    return false;
+  }
+  return true;
 }
 
 /**
  * Shared local /api/projects, /api/backup, and /api/health handler matching Cloudflare Pages Functions.
  * Returns true if the request path matched and was handled, false otherwise.
  */
-export async function handleProjectsApiRequest({ storePath, req, res, adminToken = '' }) {
+export async function handleProjectsApiRequest({
+  storePath,
+  req,
+  res,
+  adminToken = '',
+  allowInsecureDev = false,
+}) {
   const urlObj = new URL(req.url || '/', 'http://localhost');
   const pathname = urlObj.pathname;
 
   if (pathname === '/api/health') {
-    const db = readDb(storePath);
-    sendJson(res, 200, { ok: true, mode: 'local', projectCount: Object.keys(db).length });
+    sendJson(res, 200, { ok: true, mode: 'local' });
     return true;
   }
 
   if (pathname === '/api/backup') {
-    if (!isAuthorizedAdmin(req, adminToken)) {
-      sendJson(res, 401, { error: 'Unauthorized — invalid Admin Token' });
-      return true;
-    }
+    if (!checkAdminGate(req, res, adminToken, allowInsecureDev)) return true;
     if (req.method === 'GET') {
+      const includeSecrets = req.headers['x-include-secrets'] === '1';
       const db = readDb(storePath);
-      const projects = Object.values(db).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      const projects = Object.values(db)
+        .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+        .map((row) => ({
+          slug: row.slug,
+          customerName: row.customerName || '',
+          homeName: row.homeName || row.slug,
+          localHubUrl: row.localHubUrl || '',
+          remoteHubUrl: row.remoteHubUrl || '',
+          ...(includeSecrets
+            ? { hubToken: row.hubToken || '', pin: row.pin || '' }
+            : { hasHubSecret: Boolean(row.hubToken), hasPin: Boolean(row.pin) }),
+          cadProject: row.cadProject || {},
+          aiBlueprint: row.aiBlueprint || {},
+          homeConfig: row.homeConfig || {},
+          updatedAt: row.updatedAt || 0,
+        }));
       sendJson(res, 200, {
         schema: 'aura-projects-backup-v1',
         exportedAt: Date.now(),
+        secretsIncluded: includeSecrets,
         projects,
       });
       return true;
@@ -132,23 +329,9 @@ export async function handleProjectsApiRequest({ storePath, req, res, adminToken
   }
 
   if (pathname === '/api/projects' || pathname === '/api/projects/') {
-    if (!isAuthorizedAdmin(req, adminToken)) {
-      sendJson(res, 401, { error: 'Unauthorized — invalid Admin Token' });
-      return true;
-    }
+    if (!checkAdminGate(req, res, adminToken, allowInsecureDev)) return true;
     if (req.method === 'GET') {
-      const db = readDb(storePath);
-      const projects = Object.values(db)
-        .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
-        .map((r) => ({
-          slug: r.slug,
-          customerName: r.customerName || '',
-          homeName: r.homeName || r.slug,
-          localHubUrl: r.localHubUrl || '',
-          remoteHubUrl: r.remoteHubUrl || '',
-          hasPin: Boolean(r.pin),
-          updatedAt: r.updatedAt || 0,
-        }));
+      const projects = readLocalProjects(storePath);
       sendJson(res, 200, { projects });
       return true;
     }
@@ -182,20 +365,43 @@ export async function handleProjectsApiRequest({ storePath, req, res, adminToken
         return true;
       }
       const adminMode =
-        urlObj.searchParams.get('admin') === '1' && isAuthorizedAdmin(req, adminToken);
-      const providedPin = String(
-        req.headers['x-home-pin'] || urlObj.searchParams.get('pin') || ''
-      ).trim();
+        urlObj.searchParams.get('admin') === '1' &&
+        isAuthorizedAdmin(req, adminToken, { allowInsecureDev });
 
-      if (!adminMode && row.pin && providedPin !== row.pin) {
-        sendJson(res, 200, {
-          requiresPin: true,
-          slug: row.slug,
-          homeName: row.homeName,
-          customerName: row.customerName,
-        });
-        return true;
+      // Accept customer PIN strictly via header (never via URL query string).
+      const providedPin = String(req.headers['x-home-pin'] || '').trim();
+      const attemptKey = getClientKey(req, slug);
+
+      if (!adminMode && row.pin) {
+        if (isPinRateLimited(attemptKey)) {
+          sendJson(res, 429, { error: 'Too many failed PIN attempts. Try again later.' });
+          return true;
+        }
+        if (!providedPin) {
+          sendJson(res, 200, {
+            requiresPin: true,
+            slug: row.slug,
+            homeName: row.homeName,
+            customerName: row.customerName,
+          });
+          return true;
+        }
+        if (!constantTimeEqual(providedPin, row.pin)) {
+          recordPinFailure(attemptKey);
+          sendJson(res, 200, {
+            requiresPin: true,
+            slug: row.slug,
+            homeName: row.homeName,
+            customerName: row.customerName,
+          });
+          return true;
+        }
+        clearPinFailures(attemptKey);
       }
+
+      const safeHomeConfig = { ...(row.homeConfig || {}) };
+      delete safeHomeConfig.hubToken;
+      delete safeHomeConfig.pin;
 
       const payload = {
         slug: row.slug,
@@ -203,14 +409,15 @@ export async function handleProjectsApiRequest({ storePath, req, res, adminToken
         homeName: row.homeName,
         localHubUrl: row.localHubUrl,
         remoteHubUrl: row.remoteHubUrl,
-        hubToken: row.hubToken,
+        hasHubConfigured: Boolean(row.localHubUrl || row.remoteHubUrl),
         hasPin: Boolean(row.pin),
         updatedAt: row.updatedAt,
         aiBlueprint: row.aiBlueprint,
-        homeConfig: row.homeConfig,
+        homeConfig: safeHomeConfig,
       };
       if (adminMode) {
         payload.pin = row.pin;
+        payload.hasHubSecret = Boolean(row.hubToken);
         payload.cadProject = row.cadProject;
       }
       sendJson(res, 200, payload);
@@ -218,10 +425,7 @@ export async function handleProjectsApiRequest({ storePath, req, res, adminToken
     }
 
     if (req.method === 'DELETE') {
-      if (!isAuthorizedAdmin(req, adminToken)) {
-        sendJson(res, 401, { error: 'Unauthorized — invalid Admin Token' });
-        return true;
-      }
+      if (!checkAdminGate(req, res, adminToken, allowInsecureDev)) return true;
       delete db[slug];
       writeDb(storePath, db);
       sendJson(res, 200, { ok: true, slug });
@@ -279,7 +483,9 @@ export async function handleLiveSyncRequest(filePath, req, res) {
         updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : Date.now(),
         data: parsed.data ?? parsed,
       };
-      fs.writeFileSync(filePath, JSON.stringify(payload), 'utf-8');
+      const tmpPath = `${filePath}.${process.pid}.tmp`;
+      fs.writeFileSync(tmpPath, JSON.stringify(payload), 'utf-8');
+      fs.renameSync(tmpPath, filePath);
       res.statusCode = 200;
       res.end(JSON.stringify({ ok: true, updatedAt: payload.updatedAt }));
     } catch {

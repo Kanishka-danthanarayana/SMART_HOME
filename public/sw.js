@@ -1,4 +1,4 @@
-const CACHE_NAME = 'aura-smart-home-offline-v1';
+const CACHE_NAME = 'aura-smart-home-offline-v2';
 const APP_SHELL = ['/', '/index.html', '/manifest.json', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
@@ -22,14 +22,17 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith('/cad') || url.pathname === '/ws') return;
-
-  // Network-first with offline cache fallback for customer profiles & home navigation
+  // Never cache API responses, auth endpoints, CAD studio, or WebSocket upgrades.
   if (
-    req.mode === 'navigate' ||
-    url.pathname.startsWith('/api/projects/') ||
-    url.pathname.startsWith('/homes/')
+    url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/cad') ||
+    url.pathname === '/ws'
   ) {
+    return;
+  }
+
+  // Network-first with offline cache fallback for app navigation & non-secret demo home JSON
+  if (req.mode === 'navigate' || url.pathname.startsWith('/homes/')) {
     event.respondWith(
       fetch(req)
         .then((res) => {

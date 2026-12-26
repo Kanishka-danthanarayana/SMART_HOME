@@ -4,8 +4,13 @@ export type FloorLevel = number; // 0 = Ground Floor, 1 = 1st Floor, 2 = 2nd Flo
 
 export type ViewMode = 'all' | 'exploded' | `floor:${number}` | 'ground' | 'floor1' | 'floor2';
 
+export type InstallationStatus = 'proposed' | 'installed';
+
+export type DeviceSyncState = 'idle' | 'pending' | 'confirmed' | 'unavailable' | 'failed';
+
 export interface SmartDevice {
   id: string;
+  deviceId?: string; // Stable opaque AURA device identifier independent of display name & HA entity_id
   name: string;
   room: string;
   floor: FloorLevel;
@@ -15,6 +20,11 @@ export interface SmartDevice {
   wattage: number;
   zigbeeTopic: string;
   lqi: number; // Zigbee link quality 0-255
+  integration?: 'home_assistant' | 'zigbee2mqtt';
+  entityId?: string;
+  installationStatus?: InstallationStatus;
+  syncState?: DeviceSyncState;
+  lastError?: string;
   position: {
     x: number; // CAD X in meters
     z: number; // CAD Y in meters
@@ -32,6 +42,41 @@ export interface RoomDefinition {
     d: number;
   };
   accentColor: string;
+}
+
+export interface HubStatusInfo {
+  adapter: string;
+  configured: boolean;
+  haStatus: string;
+  hardwareProfile: string;
+  uptimeSec: number;
+}
+
+export interface HomeAssistantEntitySummary {
+  entityId: string;
+  domain: string;
+  name: string;
+  state: string;
+  on: boolean;
+  level?: number;
+  available: boolean;
+  updatedAt: string;
+}
+
+export interface AuthUserInfo {
+  userId: string;
+  email: string;
+  displayName?: string;
+  role: string;
+  isAdmin?: boolean;
+}
+
+export interface AuthorizedHomeSummary {
+  homeId: string;
+  displayName: string;
+  projectSlug?: string;
+  hardwareType?: string;
+  membershipRole?: string;
 }
 
 // ===== 2D CAD Blueprint Schema (aura-2d-cad-v1) =====
@@ -123,6 +168,7 @@ export interface CadFloorZone {
 
 export interface CadSmartDevice {
   id: string;
+  deviceId?: string;
   layerId: string;
   kind: 'bulb' | 'fan' | 'ac' | 'tv' | 'strip';
   x: number;
@@ -130,6 +176,8 @@ export interface CadSmartDevice {
   name?: string;
   room?: string;
   zigbeeTopic?: string;
+  entityId?: string;
+  installationStatus?: InstallationStatus;
 }
 
 export interface CadBlueprint {
@@ -160,9 +208,11 @@ export interface CadBlueprint {
 }
 
 export interface HomeConfig {
+  homeId?: string;
   homeName: string;
   customerName: string;
   hubUrl: string;
+  hubMode?: 'home_assistant' | 'demo';
   localHubUrl?: string;
   remoteHubUrl?: string;
   hubToken?: string;

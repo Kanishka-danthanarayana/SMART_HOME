@@ -85,6 +85,7 @@ export interface RectElement {
 
 export interface DeviceElement {
   id: string;
+  deviceId?: string;
   layerId: string;
   kind: 'bulb' | 'fan' | 'ac' | 'tv' | 'strip';
   x: number;
@@ -92,6 +93,8 @@ export interface DeviceElement {
   name: string;
   room: string;
   zigbeeTopic: string;
+  entityId?: string;
+  installationStatus?: 'proposed' | 'installed';
 }
 
 export interface PoleElement {

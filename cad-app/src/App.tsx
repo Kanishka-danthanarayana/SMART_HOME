@@ -34,11 +34,13 @@ import {
   X,
   FolderKanban,
   Layers,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { CadCanvas } from './components/CadCanvas';
 import { CadHome3DView } from './components/CadHome3DView';
 import { SidePanel } from './components/SidePanel';
 import { ProjectsManagerModal } from './components/ProjectsManagerModal';
+import { QuotationModal } from './components/QuotationModal';
 import {
   BlueprintProject,
   DeviceElement,
@@ -104,6 +106,7 @@ export function App() {
   const [history, setHistory] = useState<BlueprintProject[]>([]);
   const [studioMode, setStudioMode] = useState<'2d' | '3d'>('2d');
   const [projectsModalOpen, setProjectsModalOpen] = useState(false);
+  const [quoteModalOpen, setQuoteModalOpen] = useState(false);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const [activeTool, setActiveTool] = useState<ToolType>('wall');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -132,6 +135,10 @@ export function App() {
   const [clipboardNotice, setClipboardNotice] = useState<string | null>(null);
   const lastSyncUpdatedAtRef = useRef<number>(0);
   const suppressNextPushRef = useRef<boolean>(false);
+  const latestProjectRef = useRef<BlueprintProject>(project);
+  latestProjectRef.current = project;
+  const embeddedModeRef = useRef<boolean>(false);
+  const suppressNextDirtyRef = useRef<boolean>(false);
 
   const buildCompactAiBlueprint = (proj: BlueprintProject) => ({
     schema: 'aura-2d-cad-v1',
@@ -244,6 +251,80 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Desktop App iframe bridge: load exact project & answer snapshot requests directly
+  useEffect(() => {
+    if (window.parent === window) return;
+    embeddedModeRef.current = true;
+
+    const handleMessage = (event: MessageEvent) => {
+      const msg = event.data;
+      if (!msg || typeof msg !== 'object') return;
+      if (msg.type === 'aura-load-project' && msg.project) {
+        const incoming = msg.project as BlueprintProject;
+        const normalized: BlueprintProject = {
+          ...INITIAL_PROJECT,
+          ...incoming,
+          layers:
+            Array.isArray(incoming.layers) && incoming.layers.length > 0
+              ? incoming.layers
+              : INITIAL_PROJECT.layers,
+          activeLayerId:
+            incoming.activeLayerId ||
+            (Array.isArray(incoming.layers) && incoming.layers[0]?.id) ||
+            INITIAL_PROJECT.activeLayerId,
+          lines: Array.isArray(incoming.lines) ? incoming.lines : [],
+          rects: Array.isArray(incoming.rects) ? incoming.rects : [],
+          poles: Array.isArray(incoming.poles) ? incoming.poles : [],
+          roofPoints: Array.isArray(incoming.roofPoints) ? incoming.roofPoints : [],
+          floorZones: Array.isArray(incoming.floorZones) ? incoming.floorZones : [],
+          devices: Array.isArray(incoming.devices) ? incoming.devices : [],
+        };
+        suppressNextDirtyRef.current = true;
+        suppressNextPushRef.current = true;
+        setHistory([]);
+        setSelectedIds([]);
+        setProject(normalized);
+      } else if (msg.type === 'aura-request-snapshot') {
+        const cur = latestProjectRef.current;
+        window.parent.postMessage(
+          {
+            type: 'aura-cad-snapshot',
+            requestId: msg.requestId,
+            project: cur,
+            aiBlueprint: buildCompactAiBlueprint(cur),
+          },
+          '*'
+        );
+      }
+    };
+
+    window.addEventListener('message', handleMessage);
+    window.parent.postMessage({ type: 'aura-cad-ready' }, '*');
+    return () => window.removeEventListener('message', handleMessage);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Notify Desktop shell when the open project changes so it can show "Unsaved changes"
+  useEffect(() => {
+    if (!embeddedModeRef.current || window.parent === window) return;
+    if (suppressNextDirtyRef.current) {
+      suppressNextDirtyRef.current = false;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      window.parent.postMessage(
+        {
+          type: 'aura-cad-changed',
+          projectName: project.projectName,
+          wallCount: project.lines.filter((l) => l.kind === 'wall').length,
+          deviceCount: project.devices.length,
+        },
+        '*'
+      );
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [project]);
+
   const pushHistory = (snapshot: BlueprintProject) => {
     setHistory((h) => [...h.slice(-24), snapshot]);
   };
@@ -283,8 +364,19 @@ export function App() {
 
   const handleAddDevice = (dev: Omit<DeviceElement, 'id'>) => {
     pushHistory(project);
-    const id = `dev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    setProject((p) => ({ ...p, devices: [...p.devices, { ...dev, id }] }));
+    const id = `dev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+    setProject((p) => ({
+      ...p,
+      devices: [
+        ...p.devices,
+        {
+          ...dev,
+          id,
+          deviceId: dev.deviceId || id,
+          installationStatus: dev.installationStatus || 'proposed',
+        },
+      ],
+    }));
     setSelectedIds([id]);
   };
 
@@ -1059,6 +1151,16 @@ export function App() {
 
           <button
             type="button"
+            onClick={() => setQuoteModalOpen(true)}
+            className="shrink-0 flex items-center gap-1.5 px-2.5 md:px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 text-xs font-semibold"
+            title="Generate Equipment List (BOM) & Customer Quotation"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>Quote</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setProjectsModalOpen(true)}
             className="shrink-0 flex items-center gap-1.5 px-2.5 md:px-3 py-1.5 rounded-lg bg-amber-400/20 hover:bg-amber-400/30 border border-amber-400/40 text-amber-200 text-xs font-semibold"
             title="Create, Edit, Update & Backup Customer Projects"
@@ -1574,6 +1676,12 @@ export function App() {
           setProject(loaded);
           setSelectedIds([]);
         }}
+      />
+
+      <QuotationModal
+        isOpen={quoteModalOpen}
+        onClose={() => setQuoteModalOpen(false)}
+        project={project}
       />
     </div>
   );

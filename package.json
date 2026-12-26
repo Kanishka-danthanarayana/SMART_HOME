@@ -8,7 +8,13 @@
     "build": "tsc -b && vite build",
     "build:pages": "node scripts/build-pages.mjs",
     "preview": "vite preview",
-    "server": "node server/index.js"
+    "server": "node server/index.js",
+    "dev:mock-hub": "node scripts/dev-mock-hub.mjs",
+    "export:hub": "node scripts/migrate-bundle.mjs export",
+    "import:hub": "node scripts/migrate-bundle.mjs import",
+    "desktop:dev": "npm --prefix desktop run dev",
+    "desktop:build": "npm run build:pages && npm --prefix desktop run build",
+    "test:server": "node --test server/tests/homeAssistantAdapter.test.js server/tests/serverSecurityAndFlow.test.js server/tests/hubMigration.test.js server/tests/desktopDeploy.test.js"
   },
   "dependencies": {
     "lucide-react": "^0.468.0",

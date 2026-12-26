@@ -34,6 +34,7 @@ export function jsonResponse(data: unknown, status = 200): Response {
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
     },
   });
 }
@@ -47,13 +48,53 @@ export function sanitizeSlug(raw: string): string {
     .slice(0, 64);
 }
 
+/**
+ * Pure-JS constant-time string comparison safe for Cloudflare Workers runtime
+ * (does not depend on Node.js built-ins).
+ */
+export function constantTimeEqual(a: string, b: string): boolean {
+  const sa = String(a);
+  const sb = String(b);
+  const maxLen = Math.max(sa.length, sb.length);
+  let diff = sa.length ^ sb.length;
+  for (let i = 0; i < maxLen; i++) {
+    const ca = i < sa.length ? sa.charCodeAt(i) : 0;
+    const cb = i < sb.length ? sb.charCodeAt(i) : 0;
+    diff |= ca ^ cb;
+  }
+  return diff === 0;
+}
+
+export function isAdminConfigured(env: PagesEnv): boolean {
+  return Boolean((env.ADMIN_TOKEN || '').trim());
+}
+
+/**
+ * Fail-closed admin authorization check.
+ * Missing ADMIN_TOKEN always denies access.
+ */
 export function isAuthorizedAdmin(request: Request, env: PagesEnv): boolean {
   const expected = (env.ADMIN_TOKEN || '').trim();
-  if (!expected) return true;
+  if (!expected) return false;
   const auth = request.headers.get('Authorization') || '';
   const bearer = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
   const headerToken = (request.headers.get('X-Admin-Token') || '').trim();
-  return bearer === expected || headerToken === expected;
+  if (bearer && constantTimeEqual(bearer, expected)) return true;
+  if (headerToken && constantTimeEqual(headerToken, expected)) return true;
+  return false;
+}
+
+export function requireAdminResponse(request: Request, env: PagesEnv): Response | null {
+  if (!isAdminConfigured(env)) {
+    return jsonResponse(
+      { error: 'Server misconfigured: ADMIN_TOKEN secret is required (fail-closed)' },
+      503
+    );
+  }
+  if (!isAuthorizedAdmin(request, env)) {
+    return jsonResponse({ error: 'Unauthorized — invalid Admin Token' }, 401);
+  }
+  return null;
 }
 
 export async function ensureProjectsSchema(db: D1DatabaseLike): Promise<void> {

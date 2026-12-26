@@ -1,0 +1,876 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AURA Smart Home Studio</title>
+    <style>
+      :root {
+        --bg: #07090f;
+        --panel: #10141f;
+        --panel-2: #0c0f18;
+        --border: rgba(232, 199, 135, 0.16);
+        --border-subtle: rgba(255, 255, 255, 0.08);
+        --gold: #f0cb78;
+        --emerald: #34d399;
+        --sky: #38bdf8;
+        --rose: #fb7185;
+        --text: #f5f5f4;
+        --muted: #9ca3af;
+      }
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        background: var(--bg);
+        color: var(--text);
+        font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+        overflow: hidden;
+      }
+      .screen {
+        display: none;
+        flex-direction: column;
+        width: 100%;
+        height: 100%;
+      }
+      .screen.active { display: flex; }
+
+      /* Shared Header */
+      header {
+        height: 54px;
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 16px;
+        background: #0b0e16;
+        border-bottom: 1px solid var(--border);
+        gap: 12px;
+      }
+      .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+      .logo {
+        width: 30px; height: 30px; border-radius: 9px; flex-shrink: 0;
+        background: linear-gradient(135deg, #f5d994, #c9963a);
+        color: #090a0f; font-weight: 800; font-size: 15px;
+        display: flex; align-items: center; justify-content: center;
+      }
+      .brand-title { font-size: 14px; font-weight: 700; white-space: nowrap; }
+      .status-pill {
+        display: inline-flex; align-items: center; gap: 6px;
+        font-size: 11px; padding: 4px 10px; border-radius: 999px;
+        background: rgba(52, 211, 153, 0.12);
+        border: 1px solid rgba(52, 211, 153, 0.35);
+        color: #a7f3d0; white-space: nowrap;
+      }
+      .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--emerald); }
+
+      /* Buttons */
+      .btn {
+        padding: 7px 12px; border-radius: 8px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: rgba(255, 255, 255, 0.06);
+        color: var(--text); font-size: 12px; font-weight: 600;
+        cursor: pointer; white-space: nowrap; transition: 0.15s ease;
+      }
+      .btn:hover { background: rgba(255, 255, 255, 0.12); }
+      .btn-gold { background: var(--gold); color: #090a0f; border-color: var(--gold); }
+      .btn-gold:hover { background: #f6dc99; }
+      .btn-emerald { background: rgba(52, 211, 153, 0.18); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0; }
+      .btn-emerald:hover { background: rgba(52, 211, 153, 0.28); }
+      .btn-danger { background: rgba(251, 113, 133, 0.12); border-color: rgba(251, 113, 133, 0.3); color: #fecdd3; }
+      .btn-danger:hover { background: rgba(251, 113, 133, 0.24); }
+      .btn-sm { padding: 5px 9px; font-size: 11px; }
+
+      /* ==================== WELCOME & ALL PROJECTS SCREEN ==================== */
+      .welcome-body {
+        flex: 1;
+        overflow-y: auto;
+        padding: 28px 32px 48px;
+        background: radial-gradient(circle at 20% 0%, rgba(240, 203, 120, 0.09), transparent 46%),
+                    radial-gradient(circle at 85% 90%, rgba(56, 189, 248, 0.06), transparent 40%), var(--bg);
+      }
+      .welcome-wrap { max-width: 1160px; margin: 0 auto; display: flex; flex-direction: column; gap: 22px; }
+      .hero {
+        display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px;
+        padding: 22px 24px; border-radius: 16px;
+        background: linear-gradient(135deg, rgba(16, 20, 31, 0.96), rgba(11, 14, 22, 0.92));
+        border: 1px solid var(--border);
+      }
+      .hero h1 { margin: 0 0 6px; font-size: 26px; font-weight: 700; letter-spacing: -0.01em; }
+      .hero p { margin: 0; font-size: 13px; color: var(--muted); max-width: 600px; }
+      .hero-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+
+      .toolbar {
+        display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+      }
+      .filter-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+      .pill {
+        padding: 6px 11px; border-radius: 999px; font-size: 11px; font-weight: 600;
+        border: 1px solid var(--border-subtle); background: rgba(255,255,255,0.03);
+        color: var(--muted); cursor: pointer;
+      }
+      .pill.active {
+        background: rgba(240, 203, 120, 0.16); border-color: rgba(240, 203, 120, 0.45); color: var(--gold);
+      }
+      .search-box {
+        width: 260px; padding: 7px 12px; border-radius: 8px;
+        border: 1px solid rgba(255,255,255,0.14); background: #0c0f18; color: var(--text); font-size: 12px;
+      }
+
+      .projects-grid {
+        display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px;
+      }
+      .project-card {
+        background: var(--panel); border: 1px solid var(--border-subtle); border-radius: 14px;
+        padding: 18px; display: flex; flex-direction: column; gap: 12px; transition: 0.15s ease;
+      }
+      .project-card:hover { border-color: rgba(240, 203, 120, 0.42); transform: translateY(-1px); }
+      .pc-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+      .pc-title { margin: 0; font-size: 16px; font-weight: 700; color: #fff; }
+      .pc-sub { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+      .stage-badge {
+        font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;
+        padding: 3px 9px; border-radius: 999px; white-space: nowrap;
+        background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.35); color: #7dd3fc;
+      }
+      .stage-badge.stage-handover { background: rgba(52, 211, 153, 0.15); border-color: rgba(52, 211, 153, 0.4); color: #6ee7b7; }
+      .stage-badge.stage-cad { background: rgba(240, 203, 120, 0.15); border-color: rgba(240, 203, 120, 0.4); color: var(--gold); }
+      .stage-badge.stage-quote { background: rgba(167, 139, 250, 0.16); border-color: rgba(167, 139, 250, 0.4); color: #c4b5fd; }
+      .stage-badge.stage-deploy { background: rgba(251, 146, 60, 0.16); border-color: rgba(251, 146, 60, 0.4); color: #fdba74; }
+
+      .progress-track { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+      .progress-seg { height: 5px; border-radius: 99px; background: rgba(255,255,255,0.08); }
+      .progress-seg.done { background: var(--gold); }
+      .progress-seg.current { background: var(--emerald); }
+      .progress-label { display: flex; justify-content: space-between; font-size: 10px; color: var(--muted); }
+
+      .pc-stats {
+        display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; color: #d1d5db;
+        padding: 8px 10px; border-radius: 8px; background: rgba(0,0,0,0.25);
+      }
+      .pc-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; }
+      .pc-time { font-size: 11px; color: var(--muted); }
+
+      .empty-state {
+        padding: 48px 24px; text-align: center; border-radius: 14px;
+        border: 1px dashed rgba(255,255,255,0.16); color: var(--muted); font-size: 13px;
+      }
+
+      /* ==================== OPENED PROJECT WORKSPACE ==================== */
+      .ws-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+      .ws-title { font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px; }
+      .step-tabs { display: flex; gap: 4px; overflow-x: auto; }
+      .step-tab {
+        padding: 6px 11px; border-radius: 8px; border: 1px solid transparent;
+        background: transparent; color: var(--muted); font-size: 11.5px; font-weight: 600;
+        cursor: pointer; white-space: nowrap;
+      }
+      .step-tab:hover { background: rgba(255,255,255,0.06); color: #fff; }
+      .step-tab.active {
+        background: rgba(240, 203, 120, 0.16); border-color: rgba(240, 203, 120, 0.45); color: var(--gold);
+      }
+      .ws-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+      .save-state { font-size: 11px; color: var(--muted); white-space: nowrap; }
+      .save-state.dirty { color: var(--gold); font-weight: 600; }
+      .save-state.saved { color: var(--emerald); }
+
+      main.ws-main { flex: 1; min-height: 0; position: relative; }
+      .pane { position: absolute; inset: 0; display: none; }
+      .pane.active { display: flex; flex-direction: column; }
+      .pane-scroll { overflow-y: auto; padding: 24px; }
+      iframe { width: 100%; height: 100%; border: 0; background: var(--bg); flex: 1; }
+
+      .subbar {
+        display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+        padding: 8px 14px; background: #0e121d; border-bottom: 1px solid var(--border-subtle); font-size: 12px;
+      }
+      .card-grid { max-width: 1020px; width: 100%; margin: 0 auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 16px; }
+      .card {
+        background: var(--panel); border: 1px solid var(--border-subtle); border-radius: 14px;
+        padding: 18px; display: flex; flex-direction: column; gap: 12px;
+      }
+      .card h2 { margin: 0; font-size: 13px; color: var(--gold); letter-spacing: 0.05em; text-transform: uppercase; }
+      .card p { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
+      .row { display: flex; align-items: center; gap: 8px; }
+      .field label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+      input, select, textarea {
+        width: 100%; padding: 8px 10px; border-radius: 8px;
+        border: 1px solid rgba(255,255,255,0.14); background: #07090f; color: var(--text); font-size: 12px;
+      }
+      textarea { resize: vertical; min-height: 76px; font-family: inherit; }
+      code.url {
+        flex: 1; padding: 7px 10px; border-radius: 8px; background: #07090f;
+        border: 1px solid rgba(255,255,255,0.08); font-size: 12px; color: #7dd3fc;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      }
+
+      .stage-picker { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 8px; }
+      .stage-btn {
+        padding: 10px; border-radius: 10px; border: 1px solid var(--border-subtle);
+        background: rgba(255,255,255,0.03); color: var(--muted); cursor: pointer; text-align: left; font-size: 11px;
+      }
+      .stage-btn strong { display: block; font-size: 12px; color: #fff; margin-top: 2px; }
+      .stage-btn.active { background: rgba(52, 211, 153, 0.14); border-color: rgba(52, 211, 153, 0.5); color: #a7f3d0; }
+
+      /* Quote Table */
+      table.bom { width: 100%; border-collapse: collapse; font-size: 12px; }
+      table.bom th {
+        text-align: left; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em;
+        color: var(--muted); padding: 10px; background: #0b0e16; border-bottom: 1px solid var(--border-subtle);
+      }
+      table.bom td { padding: 9px 10px; border-bottom: 1px solid rgba(255,255,255,0.05); }
+      table.bom tfoot td { padding: 12px 10px; font-weight: 700; font-size: 14px; color: var(--emerald); background: #0b0e16; }
+
+      .toast {
+        font-size: 12px; padding: 8px 12px; border-radius: 8px;
+        background: rgba(52, 211, 153, 0.14); border: 1px solid rgba(52, 211, 153, 0.35); color: #a7f3d0; display: none;
+      }
+      .toast.show { display: block; }
+      .toast.err { background: rgba(251, 113, 133, 0.14); border-color: rgba(251, 113, 133, 0.4); color: #fecdd3; }
+      .checkbox-row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #d1d5db; }
+      .checkbox-row input { width: auto; }
+
+      /* Modal */
+      .modal-backdrop {
+        position: fixed; inset: 0; background: rgba(0,0,0,0.72); backdrop-filter: blur(4px);
+        display: none; align-items: center; justify-content: center; z-index: 100; padding: 16px;
+      }
+      .modal-backdrop.open { display: flex; }
+      .modal {
+        width: 100%; max-width: 500px; background: var(--panel); border: 1px solid var(--border);
+        border-radius: 16px; padding: 22px; display: flex; flex-direction: column; gap: 14px;
+      }
+      .modal h2 { margin: 0; font-size: 18px; }
+
+      .profit-bar {
+        display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px;
+        padding: 12px 14px; border-radius: 10px;
+        background: rgba(52, 211, 153, 0.08); border: 1px solid rgba(52, 211, 153, 0.3);
+      }
+      .profit-stat span { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+      .profit-stat strong { display: block; font-size: 15px; margin-top: 2px; font-family: monospace; color: #fff; }
+      .profit-stat.net strong { color: var(--emerald); }
+
+      .guide-svg { width: 100%; height: auto; display: block; border-radius: 10px; border: 1px solid rgba(255,255,255,0.08); }
+      .guide-card {
+        background: var(--panel); border: 1px solid var(--border-subtle); border-radius: 14px;
+        padding: 18px; display: flex; flex-direction: column; gap: 12px; page-break-inside: avoid;
+      }
+      .guide-warn {
+        padding: 9px 12px; border-radius: 8px; font-size: 11.5px; line-height: 1.45;
+        background: rgba(251, 113, 133, 0.12); border: 1px solid rgba(251, 113, 133, 0.35); color: #fecdd3;
+      }
+      .guide-steps { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #e2e8f0; line-height: 1.5; }
+      .guide-devices { display: flex; flex-wrap: wrap; gap: 6px; }
+      .guide-chip { font-size: 11px; padding: 3px 8px; border-radius: 6px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); color: #cbd5e1; }
+
+      /* Sequential Deploy Steps List */
+      .deploy-steps { display: flex; flex-direction: column; gap: 14px; max-width: 1240px; margin: 0 auto; }
+      .deploy-step {
+        display: grid; grid-template-columns: 44px 1fr; gap: 14px; align-items: start;
+        background: var(--panel); border: 1px solid var(--border-subtle); border-radius: 14px;
+        padding: 16px 18px; transition: border-color 0.15s ease, opacity 0.15s ease;
+      }
+      .deploy-step-split {
+        display: grid; grid-template-columns: minmax(0, 1fr) minmax(380px, 470px); gap: 16px; align-items: start;
+      }
+      .deploy-step-left { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+      .deploy-guide {
+        padding: 10px 12px; border-radius: 10px;
+        background: rgba(255, 255, 255, 0.025); border: 1px solid rgba(255, 255, 255, 0.08);
+      }
+      .deploy-guide-title {
+        font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.06em;
+        color: var(--gold); font-weight: 700; margin-bottom: 6px;
+      }
+      .deploy-guide-list {
+        margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px;
+        font-size: 11.8px; color: #dbe4f0; line-height: 1.45;
+      }
+      .deploy-anim {
+        width: 100%; border-radius: 12px; background: #090d16;
+        border: 1px solid rgba(240, 203, 120, 0.18); overflow: hidden;
+      }
+      .deploy-anim-bar {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        padding: 7px 10px; background: #0e1422; border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      }
+      .deploy-anim-status { font-size: 10.5px; color: var(--muted); font-weight: 600; }
+      .deploy-anim-actions { display: flex; align-items: center; gap: 6px; }
+      .deploy-cartoon-svg { width: 100%; height: auto; display: block; }
+      .deploy-anim.paused svg, .deploy-anim.paused svg * { animation-play-state: paused !important; }
+      @media (max-width: 980px) {
+        .deploy-step-split { grid-template-columns: 1fr; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .deploy-cartoon-svg, .deploy-cartoon-svg * { animation: none !important; }
+      }
+      .deploy-step.done { border-color: rgba(52, 211, 153, 0.45); background: rgba(16, 20, 31, 0.85); }
+      .deploy-step.done .step-num { background: rgba(52, 211, 153, 0.18); border-color: rgba(52, 211, 153, 0.6); color: var(--emerald); }
+      .step-num {
+        width: 44px; height: 44px; border-radius: 12px; flex-shrink: 0;
+        display: flex; align-items: center; justify-content: center;
+        font-size: 13px; font-weight: 800; letter-spacing: 0.02em;
+        background: rgba(240, 203, 120, 0.12); border: 1px solid rgba(240, 203, 120, 0.45);
+        color: var(--gold);
+      }
+      .deploy-step-body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+      .deploy-step-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+      .deploy-step-head h2 { margin: 0; font-size: 13.5px; color: var(--gold); letter-spacing: 0.03em; text-transform: uppercase; }
+      .deploy-step-head p { margin: 3px 0 0; font-size: 12px; color: var(--muted); line-height: 1.45; }
+      .deploy-check { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: #cbd5e1; cursor: pointer; white-space: nowrap; padding: 4px 8px; border-radius: 8px; background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.1); }
+      .deploy-check input { width: auto; margin: 0; cursor: pointer; }
+      .deploy-checklist { display: flex; flex-direction: column; gap: 8px; }
+      .deploy-checklist .checkbox-row { font-size: 12px; color: #e2e8f0; align-items: flex-start; }
+
+      @media print {
+        html, body { background: #fff !important; color: #111 !important; overflow: visible !important; height: auto !important; }
+        header, .no-print, .modal-backdrop { display: none !important; }
+        .screen { display: none !important; }
+        #screen-workspace { display: block !important; height: auto !important; }
+        main.ws-main { position: static !important; }
+        .pane { display: none !important; }
+        #pane-quote { display: block !important; position: static !important; padding: 0 !important; overflow: visible !important; }
+        body.print-install #pane-quote { display: none !important; }
+        body.print-install #pane-install { display: block !important; position: static !important; padding: 0 !important; overflow: visible !important; }
+        .guide-card { background: #fff !important; border: 1px solid #d1d5db !important; color: #111 !important; margin-bottom: 14px; }
+        .guide-steps { color: #111 !important; }
+        .guide-warn { background: #fff1f2 !important; color: #9f1239 !important; }
+        .card { background: #fff !important; border: 1px solid #d1d5db !important; color: #111 !important; }
+        .card h2 { color: #111 !important; }
+        .card p { color: #4b5563 !important; }
+        table.bom th { background: #f3f4f6 !important; color: #111 !important; }
+        table.bom td { color: #111 !important; border-bottom: 1px solid #e5e7eb !important; }
+        table.bom tfoot td { background: #f3f4f6 !important; color: #065f46 !important; }
+        table.bom input { border: none !important; background: transparent !important; color: #111 !important; padding: 0 !important; }
+      }
+    </style>
+  </head>
+  <body>
+    <!-- ==================== VIEW A: WELCOME & ALL PROJECTS ==================== -->
+    <section id="screen-welcome" class="screen active">
+      <header>
+        <div class="brand">
+          <div class="logo">A</div>
+          <span class="brand-title">AURA Smart Home Studio</span>
+        </div>
+        <div class="row">
+          <span class="status-pill"><span class="dot"></span><span id="welcome-hub-status">Starting hub…</span></span>
+          <button class="btn btn-sm" id="btn-welcome-import">Import JSON</button>
+          <button class="btn btn-gold btn-sm" id="btn-welcome-new">+ New Project</button>
+        </div>
+      </header>
+
+      <div class="welcome-body">
+        <div class="welcome-wrap">
+          <div class="hero">
+            <div>
+              <h1>Welcome to AURA Smart Home Studio</h1>
+              <p>Manage every customer home in one place — track progress from site survey and 2D CAD design through quoting, 3D Home Assistant mapping, and Intel Mini PC deployment.</p>
+            </div>
+            <div class="hero-actions">
+              <button class="btn" id="btn-hero-import">Import Existing Blueprint</button>
+              <button class="btn btn-gold" id="btn-hero-new">+ Create New Project</button>
+            </div>
+          </div>
+
+          <div class="toolbar">
+            <div class="filter-pills" id="stage-filters">
+              <button class="pill active" data-stage="all">All Projects</button>
+              <button class="pill" data-stage="survey">Survey</button>
+              <button class="pill" data-stage="cad">2D CAD</button>
+              <button class="pill" data-stage="mapping">3D &amp; Map</button>
+              <button class="pill" data-stage="quote">Quote &amp; BOM</button>
+              <button class="pill" data-stage="install">Installation</button>
+              <button class="pill" data-stage="deploy">Hub Deploy</button>
+              <button class="pill" data-stage="handover">Handed Over</button>
+            </div>
+            <input class="search-box" id="project-search" type="text" placeholder="Search name, address, or phone…" />
+          </div>
+
+          <div id="projects-grid" class="projects-grid"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW B: OPENED PROJECT WORKSPACE ==================== -->
+    <section id="screen-workspace" class="screen">
+      <header>
+        <div class="ws-left">
+          <button class="btn btn-sm" id="btn-back-projects">← All Projects</button>
+          <span class="ws-title" id="ws-project-title">Project</span>
+          <span class="stage-badge" id="ws-stage-badge">Survey</span>
+        </div>
+
+        <nav class="step-tabs">
+          <button class="step-tab active" data-step="overview">1. Survey &amp; Info</button>
+          <button class="step-tab" data-step="cad">2. 2D CAD</button>
+          <button class="step-tab" data-step="3d">3. 3D &amp; Map</button>
+          <button class="step-tab" data-step="quote">4. Quote &amp; BOM</button>
+          <button class="step-tab" data-step="install">5. Installation</button>
+          <button class="step-tab" data-step="deploy">6. Hub &amp; Deploy</button>
+          <button class="step-tab" data-step="handover">7. Handover</button>
+        </nav>
+
+        <div class="ws-right">
+          <span class="save-state" id="save-state">Saved</span>
+          <button class="btn btn-gold btn-sm" id="btn-save-project">Save Project</button>
+        </div>
+      </header>
+
+      <main class="ws-main">
+        <!-- STEP 1: SURVEY & OVERVIEW -->
+        <div id="pane-overview" class="pane active pane-scroll">
+          <div class="card-grid">
+            <div class="card">
+              <h2>Customer &amp; Property Details</h2>
+              <div class="field"><label>Name</label><input id="ov-name" type="text" /></div>
+              <div class="field"><label>Address</label><input id="ov-address" type="text" /></div>
+              <div class="field"><label>Telephone Number 1</label><input id="ov-phone1" type="text" placeholder="+94..." /></div>
+              <div class="field"><label>Telephone Number 2</label><input id="ov-phone2" type="text" placeholder="+94... (optional)" /></div>
+              <p style="font-size:11px">Universal Plug &amp; Play — deploy later to any Intel PC, Raspberry Pi, or Home Assistant OS hub with zero changes.</p>
+            </div>
+
+            <div class="card">
+              <h2>Survey Notes &amp; Quick Stats</h2>
+              <div class="pc-stats" id="ov-stats"></div>
+              <div class="field">
+                <label>Site Survey / Wiring / Neutral-Wire Notes</label>
+                <textarea id="ov-notes" placeholder="e.g., Neutral wires present in living room DB box, router located in hallway…"></textarea>
+              </div>
+              <div class="row" style="margin-top:auto; justify-content:flex-end">
+                <button class="btn" id="btn-ov-save">Save Details</button>
+                <button class="btn btn-gold" id="btn-ov-next-cad">Next: Open 2D CAD →</button>
+              </div>
+              <div id="toast-ov" class="toast"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- STEP 2: 2D CAD -->
+        <div id="pane-cad" class="pane">
+          <div class="subbar">
+            <span id="cad-bar-info">Editing blueprint for this project — click <strong>Save Project</strong> above anytime.</span>
+            <div class="row">
+              <button class="btn btn-sm" id="btn-cad-save">Save CAD Now</button>
+              <button class="btn btn-gold btn-sm" id="btn-cad-next-3d">Next: 3D &amp; Map →</button>
+            </div>
+          </div>
+          <iframe id="frame-cad" title="2D CAD Studio"></iframe>
+        </div>
+
+        <!-- STEP 3: QUOTE & BOM -->
+        <div id="pane-quote" class="pane pane-scroll">
+          <div class="card-grid" style="grid-template-columns: 1fr">
+            <div class="card">
+              <div class="row" style="justify-content:space-between; flex-wrap:wrap">
+                <div>
+                  <h2>Equipment List &amp; Customer Quotation</h2>
+                  <p id="quote-subtitle">Calculated automatically from this project's 2D CAD smart devices.</p>
+                </div>
+                <div class="row">
+                  <select id="q-currency" style="width:90px">
+                    <option value="LKR">LKR</option>
+                    <option value="USD">USD</option>
+                  </select>
+                  <button class="btn btn-sm" id="btn-q-print">Print / PDF</button>
+                  <button class="btn btn-emerald btn-sm" id="btn-q-csv">Export CSV</button>
+                  <button class="btn btn-gold btn-sm" id="btn-q-next-install">Next: Installation →</button>
+                </div>
+              </div>
+              <div class="row no-print" style="flex-wrap:wrap; gap:10px; align-items:flex-end">
+                <div class="field" style="width:170px">
+                  <label>Hardware Margin (%)</label>
+                  <input id="q-margin-pct" type="number" min="0" max="500" value="25" />
+                </div>
+                <div class="field" style="width:200px">
+                  <label>Annual Care Plan (RMR)</label>
+                  <input id="q-care-plan" type="number" min="0" value="48000" />
+                </div>
+                <span class="stage-badge" style="margin-bottom:7px">AURA Hub — Plug &amp; Play (Intel / Pi)</span>
+              </div>
+              <div class="profit-bar no-print" id="q-profit-bar">
+                <div class="profit-stat"><span>Your Internal Cost</span><strong id="q-cost-total">LKR 0</strong></div>
+                <div class="profit-stat"><span>Customer Quote Total</span><strong id="q-quote-summary">LKR 0</strong></div>
+                <div class="profit-stat net"><span>Your Net Profit (Hidden on PDF/CSV)</span><strong id="q-profit-total">LKR 0 (0%)</strong></div>
+              </div>
+              <table class="bom">
+                <thead>
+                  <tr>
+                    <th>Item</th>
+                    <th style="text-align:center">Qty</th>
+                    <th class="no-print" style="text-align:right">Your Cost</th>
+                    <th style="text-align:right">Customer Unit Price</th>
+                    <th style="text-align:right">Line Total</th>
+                  </tr>
+                </thead>
+                <tbody id="q-tbody"></tbody>
+                <tfoot>
+                  <tr>
+                    <td id="q-foot-label" colspan="4" style="text-align:right">Turnkey Hardware, 3D Design &amp; Installation Total</td>
+                    <td style="text-align:right" id="q-total">0</td>
+                  </tr>
+                </tfoot>
+              </table>
+              <p style="font-size:11px">Includes 3 months complimentary Care Plan (remote access, encrypted off-site backups &amp; priority support), then billed annually at the Care Plan rate above.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- STEP 4: 3D & DEVICE MAP -->
+        <div id="pane-3d" class="pane">
+          <div class="subbar">
+            <span id="view3d-info">Interactive 3D view &amp; Home Assistant entity mapping for this project.</span>
+            <div class="row">
+              <button class="btn btn-sm" id="btn-3d-copy-admin">Copy Admin Token</button>
+              <button class="btn btn-emerald btn-sm" id="btn-3d-sim" style="display:none">Simulate Wall Switch</button>
+              <button class="btn btn-gold btn-sm" id="btn-3d-next-quote">Next: Quote &amp; BOM →</button>
+            </div>
+          </div>
+          <iframe id="frame-3d" title="3D Smart Home App"></iframe>
+        </div>
+
+        <!-- STEP 5: INSTALLATION PICTURE GUIDE -->
+        <div id="pane-install" class="pane pane-scroll">
+          <div style="max-width:1040px; width:100%; margin:0 auto; display:flex; flex-direction:column; gap:14px">
+            <div class="card no-print">
+              <div class="row" style="justify-content:space-between; flex-wrap:wrap">
+                <div>
+                  <h2>Visual Smart Device Installation &amp; Wiring Guide</h2>
+                  <p>Color-coded diagrams for your electrician — filtered automatically with this project&apos;s exact devices.</p>
+                </div>
+                <div class="row">
+                  <button class="btn btn-sm" id="btn-install-print">Print Electrician Guide</button>
+                  <button class="btn btn-gold btn-sm" id="btn-install-next-deploy">Next: Hub &amp; Deploy →</button>
+                </div>
+              </div>
+              <div class="guide-warn">
+                <strong>230V Electrical Safety:</strong> All mains-voltage wiring, MCB isolation, earthing, and insulation testing must be carried out by a suitably qualified electrician. Keep physical wall switches working 100% manually.
+              </div>
+              <div class="filter-pills" id="install-type-filters"></div>
+            </div>
+            <div class="guide-card" style="padding:12px 16px">
+              <div style="font-size:10.5px; text-transform:uppercase; letter-spacing:0.06em; color:var(--muted); font-weight:700; margin-bottom:6px">Master Color Convention (Same Across Every Diagram)</div>
+              <div style="display:flex; flex-wrap:wrap; gap:10px 14px; font-size:11px; color:#e2e8f0">
+                <span style="display:inline-flex; align-items:center; gap:5px"><span style="width:12px; height:12px; border-radius:3px; border:2px solid #f0cb78; background:#1b1812"></span>AURA Hub</span>
+                <span style="display:inline-flex; align-items:center; gap:5px"><span style="width:12px; height:12px; border-radius:3px; border:2px solid #38bdf8; background:#101c28"></span>Home Router</span>
+                <span style="display:inline-flex; align-items:center; gap:5px"><span style="width:12px; height:12px; border-radius:3px; border:2px solid #22d3ee; background:#0f2026"></span>Zigbee Coordinator</span>
+                <span style="display:inline-flex; align-items:center; gap:5px"><span style="width:12px; height:12px; border-radius:3px; border:2px solid #34d399; background:#0e1f1a"></span>Mini DC UPS</span>
+                <span style="display:inline-flex; align-items:center; gap:5px"><span style="width:12px; height:12px; border-radius:3px; border:2px solid #64748b; background:#141a29"></span>230V DB / MCB</span>
+                <span style="display:inline-flex; align-items:center; gap:5px"><span style="width:12px; height:12px; border-radius:3px; border:2px solid #a78bfa; background:#1a1829"></span>Smart Module</span>
+                <span style="display:inline-flex; align-items:center; gap:5px"><span style="width:12px; height:12px; border-radius:3px; border:2px solid #fbbf24; background:#1e1a12"></span>Appliance</span>
+                <span style="display:inline-flex; align-items:center; gap:5px"><span style="width:16px; height:3px; background:#c2600a"></span>Live (L)</span>
+                <span style="display:inline-flex; align-items:center; gap:5px"><span style="width:16px; height:3px; background:#3b82f6"></span>Neutral (N)</span>
+                <span style="display:inline-flex; align-items:center; gap:5px"><span style="width:16px; height:3px; background:#f0cb78"></span>Switched / SW</span>
+                <span style="display:inline-flex; align-items:center; gap:5px"><span style="width:16px; height:0; border-top:3px dashed #22c55e"></span>Earth (PE)</span>
+                <span style="display:inline-flex; align-items:center; gap:5px"><span style="width:16px; height:3px; background:#38bdf8"></span>LAN / USB</span>
+                <span style="display:inline-flex; align-items:center; gap:5px"><span style="width:16px; height:0; border-top:3px dashed #22d3ee"></span>Wireless / IR</span>
+              </div>
+            </div>
+            <div id="install-guides-list" style="display:flex; flex-direction:column; gap:14px"></div>
+          </div>
+        </div>
+
+        <!-- STEP 6: HUB & DEPLOY -->
+        <div id="pane-deploy" class="pane pane-scroll">
+          <div class="deploy-steps">
+            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; padding:2px 4px">
+              <div>
+                <h2 style="margin:0; font-size:15px; color:var(--gold); letter-spacing:0.03em; text-transform:uppercase">Production Hub Setup &amp; Deployment Runbook</h2>
+                <p style="margin:3px 0 0; font-size:12px; color:var(--muted)">This PC runs as the real <strong>AURA Hub</strong> right now. Follow Steps 6.1 through 6.6 in order — later swap the hardware to an Intel Mini PC or Raspberry Pi with zero code changes.</p>
+              </div>
+              <span class="stage-badge" id="deploy-progress-badge">0 / 6 done</span>
+            </div>
+
+            <!-- Step 6.1 -->
+            <div class="deploy-step" data-deploy-step="6.1">
+              <div class="step-num">6.1</div>
+              <div class="deploy-step-body">
+                <div class="deploy-step-head">
+                  <div>
+                    <h2>Install &amp; Run Home Assistant on AURA Hub (This PC / Intel N100 / Raspberry Pi)</h2>
+                    <p>Home Assistant is the engine that talks to your real physical Zigbee relays, Shelly switches, fans, ACs, and TVs.</p>
+                  </div>
+                  <label class="deploy-check"><input type="checkbox" class="deploy-step-chk" /> Done</label>
+                </div>
+                <div class="deploy-step-split">
+                  <div class="deploy-step-left">
+                    <div class="deploy-guide">
+                      <div class="deploy-guide-title">Step Guide</div>
+                      <ol class="deploy-guide-list">
+                        <li>Power your hub hardware (<strong>Mini DC UPS</strong> for Intel PC / Raspberry Pi) and connect it to the <strong>Home Router</strong> via Cat6 LAN.</li>
+                        <li>Plug in the <strong>Zigbee Coordinator</strong> (USB extension recommended).</li>
+                        <li>Run <strong>Home Assistant OS</strong>: on <strong>this Windows PC</strong> use VirtualBox or Docker Desktop; on an <strong>Intel PC / Raspberry Pi</strong> flash HA OS directly to the SSD.</li>
+                        <li>Click <strong>Check Home Assistant (:8123)</strong> below until it reports running, then open it and pair your physical relays/sensors.</li>
+                      </ol>
+                    </div>
+                    <div class="row" style="flex-wrap:wrap">
+                      <button class="btn btn-gold" id="btn-check-ha">Check Home Assistant (:8123)</button>
+                      <button class="btn" id="btn-open-ha">Open Home Assistant (:8123)</button>
+                      <button class="btn btn-sm" id="btn-dl-ha">Download Home Assistant OS</button>
+                      <button class="btn btn-sm" id="btn-dl-vbox">Download VirtualBox</button>
+                    </div>
+                    <div id="toast-ha-check" class="toast"></div>
+                  </div>
+                  <div class="deploy-anim paused" data-anim="6.1"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Step 6.2 -->
+            <div class="deploy-step" data-deploy-step="6.2">
+              <div class="step-num">6.2</div>
+              <div class="deploy-step-body">
+                <div class="deploy-step-head">
+                  <div>
+                    <h2>Connect AURA to Real Home Assistant (URL &amp; Long-Lived Token)</h2>
+                    <p>Paste the Home Assistant network address and your Long-Lived Access Token so AURA 3D controls your real physical devices.</p>
+                  </div>
+                  <label class="deploy-check"><input type="checkbox" class="deploy-step-chk" /> Done</label>
+                </div>
+                <div class="deploy-step-split">
+                  <div class="deploy-step-left">
+                    <div class="deploy-guide">
+                      <div class="deploy-guide-title">Step Guide</div>
+                      <ol class="deploy-guide-list">
+                        <li>Open Home Assistant (<code>http://127.0.0.1:8123</code> on this PC, or <code>http://homeassistant.local:8123</code> on a separate hub).</li>
+                        <li>Click your <strong>Profile icon</strong> (bottom-left) → <strong>Security</strong> → scroll to <strong>Long-Lived Access Tokens</strong> → <strong>Create Token</strong> named <code>AURA</code>.</li>
+                        <li>Paste the token below and click <strong>Test Live HA Connection</strong> to verify your real entity count.</li>
+                        <li>Click <strong>Save &amp; Connect AURA Hub</strong>. (The token stays strictly on the server — never inside exported PDFs or browser code.)</li>
+                      </ol>
+                    </div>
+                    <div class="field">
+                      <label>Hub Mode</label>
+                      <select id="cfg-mode">
+                        <option value="real">Real Home Assistant (AURA Hub — This PC / Intel PC / Raspberry Pi)</option>
+                        <option value="mock">Offline Bench Simulator (No Hub Hardware Attached)</option>
+                      </select>
+                    </div>
+                    <div id="real-ha-fields" style="display:flex; flex-direction:column; gap:10px">
+                      <div class="field"><label>Home Assistant Base URL</label><input id="cfg-ha-url" type="text" placeholder="http://127.0.0.1:8123" /></div>
+                      <div class="field"><label>Home Assistant Long-Lived Access Token</label><input id="cfg-ha-token" type="password" placeholder="Leave blank to keep saved token" /></div>
+                    </div>
+                    <div class="row" style="flex-wrap:wrap">
+                      <button class="btn btn-gold" id="btn-save-cfg">Save &amp; Connect AURA Hub</button>
+                      <button class="btn btn-emerald" id="btn-test-ha">Test Live HA Connection</button>
+                    </div>
+                    <div id="toast-cfg" class="toast"></div>
+                  </div>
+                  <div class="deploy-anim paused" data-anim="6.2"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Step 6.3 -->
+            <div class="deploy-step" data-deploy-step="6.3">
+              <div class="step-num">6.3</div>
+              <div class="deploy-step-body">
+                <div class="deploy-step-head">
+                  <div>
+                    <h2>Map Each Physical Smart Device &amp; Create Homeowner Login</h2>
+                    <p>Link every 2D/3D point (Light / Bulb, LED Strip, Ceiling Fan, Air Conditioner (AC), Smart TV) to its real Home Assistant entity and create the homeowner's account.</p>
+                  </div>
+                  <label class="deploy-check"><input type="checkbox" class="deploy-step-chk" /> Done</label>
+                </div>
+                <div class="deploy-step-split">
+                  <div class="deploy-step-left">
+                    <div class="deploy-guide">
+                      <div class="deploy-guide-title">Step Guide</div>
+                      <ol class="deploy-guide-list">
+                        <li>Click <strong>Copy</strong> on the <strong>Installer Admin Token</strong> below (keep this private — never give it to customers).</li>
+                        <li>Click <strong>Go to 3. 3D &amp; Map</strong>, open <em>Setup → Entity Mapper</em>, and link each <strong>Smart Light Relay</strong>, <strong>Smart Fan Controller</strong>, <strong>LED Strip</strong>, <strong>Smart IR Blaster</strong>, and <strong>Smart TV</strong>.</li>
+                        <li>Create the homeowner's email &amp; password below so they can sign in securely from their own phone.</li>
+                      </ol>
+                    </div>
+                    <div class="field">
+                      <label>Installer Admin Token (for Setup → Entity Mapper)</label>
+                      <div class="row">
+                        <input type="password" id="admin-token-view" readonly />
+                        <button class="btn btn-sm" id="btn-toggle-admin">Show</button>
+                        <button class="btn btn-sm" id="btn-copy-admin">Copy</button>
+                      </div>
+                    </div>
+                    <div id="demo-creds" style="display:none; font-size:12px; padding:10px; border-radius:10px; background:rgba(56,189,248,0.08); border:1px solid rgba(56,189,248,0.28)">
+                      <strong>Offline Bench Simulator Active</strong> — Sign in inside 3D view:<br />
+                      <code>demo@aura.local</code> / <code>AuraDemo123!</code>
+                    </div>
+                    <div style="padding:10px 12px; border-radius:10px; background:rgba(52,211,153,0.06); border:1px solid rgba(52,211,153,0.24); display:flex; flex-direction:column; gap:8px">
+                      <div style="font-size:10.5px; text-transform:uppercase; letter-spacing:0.06em; color:#6ee7b7; font-weight:700">Customer Homeowner Login</div>
+                      <div class="row" style="flex-wrap:wrap">
+                        <input id="owner-email" type="email" placeholder="owner@customer.com" style="flex:1; min-width:160px" />
+                        <input id="owner-pass" type="password" placeholder="Password (min 8 chars)" style="flex:1; min-width:150px" />
+                        <button class="btn btn-emerald btn-sm" id="btn-create-owner">Create / Update Login</button>
+                      </div>
+                      <div id="toast-owner" class="toast"></div>
+                    </div>
+                    <div class="row">
+                      <button class="btn btn-gold btn-sm" id="btn-deploy-open-3d">Go to 3. 3D &amp; Map</button>
+                    </div>
+                  </div>
+                  <div class="deploy-anim paused" data-anim="6.3"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Step 6.4 -->
+            <div class="deploy-step" data-deploy-step="6.4">
+              <div class="step-num">6.4</div>
+              <div class="deploy-step-body">
+                <div class="deploy-step-head">
+                  <div>
+                    <h2>Test Live on Customer Phone Over Home Wi-Fi</h2>
+                    <p>Open the local URL on this PC or the LAN URL on a phone connected to the same Home Router Wi-Fi to confirm real-time two-way switching.</p>
+                  </div>
+                  <label class="deploy-check"><input type="checkbox" class="deploy-step-chk" /> Done</label>
+                </div>
+                <div class="deploy-step-split">
+                  <div class="deploy-step-left">
+                    <div class="deploy-guide">
+                      <div class="deploy-guide-title">Step Guide</div>
+                      <ol class="deploy-guide-list">
+                        <li>Connect the homeowner's phone to the <strong>Home Router</strong> Wi-Fi (same network as the <strong>AURA Hub</strong>).</li>
+                        <li>Open the <strong>LAN URL</strong> below and sign in with the homeowner login from Step 6.3.</li>
+                        <li>Toggle a real <strong>Light / Bulb</strong> and <strong>Smart TV</strong> from the phone and confirm they respond immediately.</li>
+                        <li>Flip the physical wall switch and confirm the 3D house updates live.</li>
+                      </ol>
+                    </div>
+                    <div class="field">
+                      <label>This PC (Local URL)</label>
+                      <div class="row">
+                        <code class="url" id="url-local">http://127.0.0.1:3000/</code>
+                        <button class="btn btn-sm" id="btn-copy-local">Copy</button>
+                        <button class="btn btn-sm" id="btn-open-local">Open</button>
+                      </div>
+                    </div>
+                    <div class="field" id="row-lan" style="display:none">
+                      <label>Phone on Same Home Router Wi-Fi (LAN URL)</label>
+                      <div class="row">
+                        <code class="url" id="url-lan"></code>
+                        <button class="btn btn-sm" id="btn-copy-lan">Copy</button>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="deploy-anim paused" data-anim="6.4"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Step 6.5 -->
+            <div class="deploy-step" data-deploy-step="6.5">
+              <div class="step-num">6.5</div>
+              <div class="deploy-step-body">
+                <div class="deploy-step-head">
+                  <div>
+                    <h2>Enable Remote Access, Installer Support &amp; Encrypted Backups</h2>
+                    <p>Configure ongoing reliability on the AURA Hub so you can support it remotely without port-forwarding the Home Router.</p>
+                  </div>
+                  <label class="deploy-check"><input type="checkbox" class="deploy-step-chk" /> Done</label>
+                </div>
+                <div class="deploy-step-split">
+                  <div class="deploy-step-left">
+                    <div class="deploy-guide">
+                      <div class="deploy-guide-title">Step Guide</div>
+                      <ol class="deploy-guide-list">
+                        <li>Turn on <strong>Home Assistant Cloud (Nabu Casa)</strong> so the homeowner gets encrypted remote access with zero <strong>Home Router</strong> port forwarding.</li>
+                        <li>Join the <strong>AURA Hub</strong> to your private <strong>Tailscale</strong> network for remote troubleshooting.</li>
+                        <li>Schedule encrypted off-site backups and always test major updates on your lab hub before updating customer homes.</li>
+                      </ol>
+                    </div>
+                    <div class="deploy-checklist">
+                      <label class="checkbox-row"><input type="checkbox" id="chk-deploy-nabu" /> <strong>Home Assistant Cloud (Nabu Casa)</strong> — Enable encrypted remote access for the homeowner (no Home Router port forwarding).</label>
+                      <label class="checkbox-row"><input type="checkbox" id="chk-deploy-tailscale" /> <strong>Tailscale Installer Access</strong> — Add the AURA Hub to your private Tailscale network for remote diagnostics.</label>
+                      <label class="checkbox-row"><input type="checkbox" id="chk-deploy-backup" /> <strong>Encrypted Off-Site Backups &amp; Freeze-and-Test Updates</strong> — Schedule automatic encrypted backups and test updates on your lab hub before updating customer hubs.</label>
+                    </div>
+                  </div>
+                  <div class="deploy-anim paused" data-anim="6.5"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Step 6.6 -->
+            <div class="deploy-step" data-deploy-step="6.6">
+              <div class="step-num">6.6</div>
+              <div class="deploy-step-body">
+                <div class="deploy-step-head">
+                  <div>
+                    <h2>Transfer This Hub to Customer Hardware (Intel PC / Raspberry Pi) &amp; Backup</h2>
+                    <p>Creates a universal <strong>AURA-Universal-Hub-Deploy</strong> folder (with <code>aura.hub-bundle.json</code>, <code>.env</code>, <code>docker-compose.yml</code>, <code>ha-addon/</code>, and <code>INSTALL_ON_HUB.txt</code>) that replaces this PC with any Intel Mini PC, Raspberry Pi, or Home Assistant OS hub — zero code changes required.</p>
+                  </div>
+                  <label class="deploy-check"><input type="checkbox" class="deploy-step-chk" /> Done</label>
+                </div>
+                <div class="deploy-step-split">
+                  <div class="deploy-step-left">
+                    <div class="deploy-guide">
+                      <div class="deploy-guide-title">Step Guide</div>
+                      <ol class="deploy-guide-list">
+                        <li>Tick <strong>Include secrets</strong> only if transferring directly via your own private USB drive.</li>
+                        <li>Click <strong>1-Click Create Universal Hub Deploy Folder</strong> to package your real mappings, homeowner logins, and CAD blueprint.</li>
+                        <li>Copy the folder onto the customer's <strong>AURA Hub</strong> (Intel Mini PC, Raspberry Pi 5 + SSD, or HA OS) and follow <code>INSTALL_ON_HUB.txt</code>.</li>
+                        <li>Export a <code>.json</code> backup for your records, then click <strong>Next: 7. Handover →</strong>.</li>
+                      </ol>
+                    </div>
+                    <label class="checkbox-row">
+                      <input type="checkbox" id="chk-include-secrets" />
+                      Include secrets (Admin Token &amp; HA Token) inside the exported package (private USB transfer only)
+                    </label>
+                    <div class="row" style="flex-wrap:wrap">
+                      <button class="btn btn-gold" id="btn-deploy-folder">1-Click Create Universal Hub Deploy Folder</button>
+                      <button class="btn btn-emerald" id="btn-export-bundle">Export All Projects Backup (.json)</button>
+                      <button class="btn" id="btn-import-bundle">Import Hub Backup</button>
+                      <button class="btn" id="btn-open-data">Open Local Data Folder</button>
+                      <button class="btn btn-gold" id="btn-deploy-next-handover" style="margin-left:auto">Next: 7. Handover →</button>
+                    </div>
+                    <div id="toast-deploy" class="toast"></div>
+                  </div>
+                  <div class="deploy-anim paused" data-anim="6.6"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- STEP 7: HANDOVER -->
+        <div id="pane-handover" class="pane pane-scroll">
+          <div class="card-grid" style="grid-template-columns: 1fr">
+            <div class="card">
+              <h2>4-Point Commissioning &amp; Customer Handover Checklist</h2>
+              <p id="handover-summary">Verify all four checks before collecting the final balance and handing over the system.</p>
+              <div style="display:flex; flex-direction:column; gap:10px; padding:8px 0">
+                <label class="checkbox-row"><input type="checkbox" id="chk-ho-1" /> 1. <strong>AURA 3D → Physical:</strong> Tapping each mapped light/fan in 3D switches the real device and shows Confirmed.</label>
+                <label class="checkbox-row"><input type="checkbox" id="chk-ho-2" /> 2. <strong>Physical → AURA 3D:</strong> Flipping the physical wall switch updates the 3D house live.</label>
+                <label class="checkbox-row"><input type="checkbox" id="chk-ho-3" /> 3. <strong>Internet-Cut Local Test:</strong> With WAN disconnected, manual wall switches and local Wi-Fi control still work.</label>
+                <label class="checkbox-row"><input type="checkbox" id="chk-ho-4" /> 4. <strong>Power-Recovery Test:</strong> Hub auto-boots cleanly after power-cycle and reconnects devices automatically.</label>
+              </div>
+              <div class="row" style="flex-wrap:wrap; justify-content:space-between">
+                <span id="handover-contact" style="font-size:12px; color:var(--muted)"></span>
+                <button class="btn btn-emerald" id="btn-mark-handover">Mark Project as Handed Over ✓</button>
+              </div>
+              <div id="toast-handover" class="toast"></div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </section>
+
+    <!-- New Project Modal -->
+    <div id="modal-new" class="modal-backdrop">
+      <form id="form-new-project" class="modal">
+        <h2>Create New Smart Home Project</h2>
+        <div class="field"><label>Name *</label><input id="new-name" type="text" required placeholder="e.g., Mr. Silva" /></div>
+        <div class="field"><label>Address</label><input id="new-address" type="text" placeholder="e.g., No. 12, Galle Road, Colombo" /></div>
+        <div class="field"><label>Telephone Number 1</label><input id="new-phone1" type="tel" placeholder="+94 77..." /></div>
+        <div class="field"><label>Telephone Number 2</label><input id="new-phone2" type="tel" placeholder="+94 71... (optional)" /></div>
+        <div class="row" style="justify-content:flex-end; margin-top:4px">
+          <button type="button" class="btn" id="btn-new-cancel">Cancel</button>
+          <button type="submit" class="btn btn-gold">Create &amp; Open Project</button>
+        </div>
+      </form>
+    </div>
+
+    <script src="./installGuides.js"></script>
+    <script src="./deployAnimations.js"></script>
+    <script src="./renderer.js"></script>
+  </body>
+</html>

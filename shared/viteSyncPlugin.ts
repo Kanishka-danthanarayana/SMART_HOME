@@ -99,6 +99,7 @@ export function createAuraSyncPlugin(sharedDir: string): Plugin {
             req,
             res,
             adminToken: process.env.ADMIN_TOKEN || '',
+            allowInsecureDev: process.env.ALLOW_INSECURE_LOCAL_DEV === '1',
           }).catch(() => next());
           return;
         }

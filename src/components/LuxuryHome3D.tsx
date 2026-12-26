@@ -44,6 +44,7 @@ import {
 } from '../../shared/roofWallClipper';
 import {
   createArchitecturalMaterials,
+  createNaturalSkyDome,
   createSkyEnvironmentTexture,
 } from '../../shared/realisticMaterials';
 
@@ -145,8 +146,8 @@ export const LuxuryHome3D: React.FC<LuxuryHome3DProps> = ({
     const numFloors = Math.max(1, floorLayers.length);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#0c0f18');
-    scene.fog = new THREE.FogExp2('#0c0f18', 0.0075);
+    scene.background = new THREE.Color('#0b1220');
+    scene.fog = new THREE.FogExp2('#0b1220', 0.0082);
     sceneRef.current = scene;
 
     const initW = Math.max(1, container.clientWidth);
@@ -173,12 +174,17 @@ export const LuxuryHome3D: React.FC<LuxuryHome3DProps> = ({
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.12;
+    renderer.toneMappingExposure = 1.08;
     container.appendChild(renderer.domElement);
 
+    const maxAniso = renderer.capabilities.getMaxAnisotropy();
     const skyEnvRt = createSkyEnvironmentTexture(THREE, renderer);
     scene.environment = skyEnvRt.texture;
-    scene.environmentIntensity = 0.25;
+    scene.environmentIntensity = 0.2;
+
+    const skyDome = createNaturalSkyDome(THREE);
+    skyDome.group.position.set(bounds.cx, 0, bounds.cz);
+    scene.add(skyDome.group);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
@@ -188,26 +194,26 @@ export const LuxuryHome3D: React.FC<LuxuryHome3DProps> = ({
     controls.maxDistance = Math.max(55, bounds.span * 3);
     controls.target.set(bounds.cx, Math.max(2.0, numFloors * 1.35), bounds.cz);
 
-    const hemiLight = new THREE.HemisphereLight('#a9c2eb', '#16120e', 0.2);
+    const hemiLight = new THREE.HemisphereLight('#c8e2ff', '#161412', 0.22);
     scene.add(hemiLight);
 
-    const dirLight = new THREE.DirectionalLight('#c9dbf7', 0.2);
-    dirLight.position.set(bounds.cx + 16, 28, bounds.cz + 18);
+    const dirLight = new THREE.DirectionalLight('#c9dbf7', 0.24);
+    dirLight.position.set(bounds.cx + 22, 22, bounds.cz + 18);
     dirLight.castShadow = true;
-    dirLight.shadow.mapSize.set(2048, 2048);
-    dirLight.shadow.bias = -0.0005;
-    dirLight.shadow.normalBias = 0.025;
+    dirLight.shadow.mapSize.set(4096, 4096);
+    dirLight.shadow.bias = -0.00025;
+    dirLight.shadow.normalBias = 0.018;
     dirLight.shadow.camera.near = 2;
-    dirLight.shadow.camera.far = 75;
-    const d = Math.max(18, bounds.span * 0.85);
+    dirLight.shadow.camera.far = 90;
+    const d = Math.max(20, bounds.span * 0.92);
     dirLight.shadow.camera.left = -d;
     dirLight.shadow.camera.right = d;
     dirLight.shadow.camera.top = d;
     dirLight.shadow.camera.bottom = -d;
     scene.add(dirLight);
 
-    const rimLight = new THREE.DirectionalLight('#ffe4ba', 0.16);
-    rimLight.position.set(bounds.cx - 16, 14, bounds.cz - 16);
+    const rimLight = new THREE.DirectionalLight('#b8d4f5', 0.16);
+    rimLight.position.set(bounds.cx - 18, 14, bounds.cz - 16);
     scene.add(rimLight);
 
     // Landscaped Green Garden & Trees contoured to match non-flat / split-level ground floors
@@ -225,20 +231,21 @@ export const LuxuryHome3D: React.FC<LuxuryHome3DProps> = ({
       groundSplitZones,
       allFloorSlabs,
       slabThickness: SLAB_THICKNESS,
+      maxAnisotropy: maxAniso,
     });
     scene.add(garden.group);
 
-    const dayBg = new THREE.Color('#e6eef8');
-    const nightBg = new THREE.Color('#0c1018');
-    const daySun = new THREE.Color('#fff4e0');
+    const dayBg = new THREE.Color('#dce8f4');
+    const nightBg = new THREE.Color('#0b1220');
+    const daySun = new THREE.Color('#fff0d6');
     const nightSun = new THREE.Color('#c9dbf7');
-    const dayHemiSky = new THREE.Color('#eef6ff');
-    const nightHemiSky = new THREE.Color('#a9c2eb');
-    const dayHemiGround = new THREE.Color('#9d8a73');
-    const nightHemiGround = new THREE.Color('#16120e');
+    const dayHemiSky = new THREE.Color('#c8e2ff');
+    const nightHemiSky = new THREE.Color('#88a8d8');
+    const dayHemiGround = new THREE.Color('#6e6a59');
+    const nightHemiGround = new THREE.Color('#161412');
 
     // Shared Realistic Architectural Materials
-    const archMats = createArchitecturalMaterials(THREE);
+    const archMats = createArchitecturalMaterials(THREE, maxAniso);
     const {
       floorMat,
       balconyMat,
@@ -1161,15 +1168,18 @@ export const LuxuryHome3D: React.FC<LuxuryHome3DProps> = ({
       }
       if (scene.fog instanceof THREE.FogExp2) {
         scene.fog.color.lerp(isDay ? dayBg : nightBg, 0.08);
+        scene.fog.density = THREE.MathUtils.lerp(scene.fog.density, isDay ? 0.0046 : 0.0082, 0.08);
       }
+      skyDome.updateTimeOfDay(isDay);
       garden.updateTimeOfDay(isDay);
       hemiLight.color.lerp(isDay ? dayHemiSky : nightHemiSky, 0.08);
       hemiLight.groundColor.lerp(isDay ? dayHemiGround : nightHemiGround, 0.08);
-      hemiLight.intensity = THREE.MathUtils.lerp(hemiLight.intensity, isDay ? 0.95 : 0.2, 0.08);
+      hemiLight.intensity = THREE.MathUtils.lerp(hemiLight.intensity, isDay ? 0.85 : 0.22, 0.08);
       dirLight.color.lerp(isDay ? daySun : nightSun, 0.08);
-      dirLight.intensity = THREE.MathUtils.lerp(dirLight.intensity, isDay ? 1.85 : 0.2, 0.08);
-      rimLight.intensity = THREE.MathUtils.lerp(rimLight.intensity, isDay ? 0.42 : 0.16, 0.08);
-      scene.environmentIntensity = THREE.MathUtils.lerp(scene.environmentIntensity, isDay ? 0.62 : 0.14, 0.08);
+      dirLight.intensity = THREE.MathUtils.lerp(dirLight.intensity, isDay ? 2.15 : 0.24, 0.08);
+      rimLight.intensity = THREE.MathUtils.lerp(rimLight.intensity, isDay ? 0.38 : 0.16, 0.08);
+      scene.environmentIntensity = THREE.MathUtils.lerp(scene.environmentIntensity, isDay ? 0.88 : 0.2, 0.08);
+      renderer.toneMappingExposure = THREE.MathUtils.lerp(renderer.toneMappingExposure, isDay ? 1.04 : 1.08, 0.08);
 
       controls.autoRotate = ar;
       controls.autoRotateSpeed = 0.7;
@@ -1209,36 +1219,60 @@ export const LuxuryHome3D: React.FC<LuxuryHome3DProps> = ({
         if (!vis) return;
 
         const isSelected = selId === dev.id;
-        vis.ringMat.opacity = isSelected
-          ? 0.78 + 0.22 * Math.sin(elapsed * 5)
-          : dev.on
-          ? 0.65
-          : 0.35;
+        if (dev.syncState === 'pending') {
+          vis.ringMat.color.set('#fbbf24');
+          vis.ringMat.opacity = 0.45 + 0.5 * Math.abs(Math.sin(elapsed * 8));
+        } else if (dev.syncState === 'failed' || dev.syncState === 'unavailable') {
+          vis.ringMat.color.set('#fb7185');
+          vis.ringMat.opacity = isSelected ? 0.9 : 0.65;
+        } else if (dev.installationStatus === 'proposed') {
+          vis.ringMat.color.set('#94a3b8');
+          vis.ringMat.opacity = isSelected ? 0.65 : 0.22;
+        } else {
+          vis.ringMat.color.set(
+            dev.type === 'ac'
+              ? '#38bdf8'
+              : dev.type === 'fan'
+              ? '#a78bfa'
+              : dev.type === 'tv'
+              ? '#fb7185'
+              : '#f0cb78'
+          );
+          vis.ringMat.opacity = isSelected
+            ? 0.85 + 0.15 * Math.sin(elapsed * 5)
+            : dev.on
+            ? 0.82
+            : 0.14;
+        }
 
         if (dev.type === 'light' || dev.type === 'strip') {
-          const brightnessScale = dev.on ? Math.max(0.2, dev.level / 100) : 0;
+          const brightnessScale = dev.on ? Math.max(0.25, dev.level / 100) : 0;
           vis.lightStrength = THREE.MathUtils.lerp(
             vis.lightStrength ?? brightnessScale,
             brightnessScale,
             0.14
           );
+          vis.bulbMat.color.lerp(
+            new THREE.Color(dev.on ? '#fff8dc' : '#383e48'),
+            0.16
+          );
           vis.bulbMat.emissiveIntensity = THREE.MathUtils.lerp(
             vis.bulbMat.emissiveIntensity,
-            dev.on ? 2.5 * brightnessScale : 0.25,
-            0.12
+            dev.on ? (isDay ? 5.8 : 3.8) * brightnessScale : 0.0,
+            0.16
           );
           vis.haloMat.opacity = THREE.MathUtils.lerp(
             vis.haloMat.opacity,
-            dev.on ? 0.34 * brightnessScale : 0.04,
-            0.12
+            dev.on ? (isDay ? 0.82 : 0.58) * brightnessScale : 0.0,
+            0.16
           );
           const bucket = perFloorLights[dev.floor];
           if (bucket && vis.lightStrength > 0.01) {
             bucket.push({
               x: dev.position.x,
               z: dev.position.z,
-              intensity: vis.lightStrength * (dev.type === 'strip' ? 0.95 : 1.15),
-              radius: dev.type === 'strip' ? 7.5 : 8.8,
+              intensity: vis.lightStrength * (isDay ? 1.45 : 1.15) * (dev.type === 'strip' ? 0.92 : 1.05),
+              radius: dev.type === 'strip' ? 7.8 : 9.2,
             });
           }
         } else if (dev.type === 'fan') {
@@ -1247,21 +1281,30 @@ export const LuxuryHome3D: React.FC<LuxuryHome3DProps> = ({
           if (vis.fanBlades) {
             vis.fanBlades.rotation.y += vis.fanSpeed * dt;
           }
+          vis.bulbMat.color.lerp(new THREE.Color(dev.on ? '#c4b5fd' : '#363b47'), 0.14);
           vis.bulbMat.emissiveIntensity = THREE.MathUtils.lerp(
             vis.bulbMat.emissiveIntensity,
-            dev.on ? 1.8 : 0.4,
-            0.1
+            dev.on ? 2.8 : 0.0,
+            0.14
           );
         } else if (dev.type === 'ac' || dev.type === 'tv') {
+          vis.bulbMat.color.lerp(
+            new THREE.Color(
+              dev.type === 'ac'
+                ? dev.on ? '#7dd3fc' : '#334155'
+                : dev.on ? '#bae6fd' : '#11161f'
+            ),
+            0.14
+          );
           vis.bulbMat.emissiveIntensity = THREE.MathUtils.lerp(
             vis.bulbMat.emissiveIntensity,
-            dev.on ? 2.0 : 0.3,
-            0.1
+            dev.on ? 3.2 : 0.0,
+            0.14
           );
           vis.haloMat.opacity = THREE.MathUtils.lerp(
             vis.haloMat.opacity,
-            dev.on ? 0.28 + 0.06 * Math.sin(elapsed * 3) : 0.0,
-            0.1
+            dev.on ? 0.42 + 0.08 * Math.sin(elapsed * 3) : 0.0,
+            0.14
           );
         }
       });
@@ -1296,6 +1339,8 @@ export const LuxuryHome3D: React.FC<LuxuryHome3DProps> = ({
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       controls.dispose();
+      garden.dispose();
+      skyDome.dispose();
       archMats.dispose();
       skyEnvRt.dispose();
       renderer.dispose();
@@ -1351,9 +1396,9 @@ export const LuxuryHome3D: React.FC<LuxuryHome3DProps> = ({
 
       if (dev.type === 'fan') {
         bulbMat = new THREE.MeshStandardMaterial({
-          color: '#a78bfa',
+          color: dev.on ? '#c4b5fd' : '#363b47',
           emissive: '#8b5cf6',
-          emissiveIntensity: 0.4,
+          emissiveIntensity: dev.on ? 2.8 : 0,
         });
         haloMat = new THREE.MeshBasicMaterial({ color: '#8b5cf6', transparent: true, opacity: 0 });
         const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.1, 16), bulbMat);
@@ -1364,7 +1409,7 @@ export const LuxuryHome3D: React.FC<LuxuryHome3DProps> = ({
         const bladeMat = new THREE.MeshStandardMaterial({
           color: '#e2e0da',
           emissive: '#2e2a40',
-          emissiveIntensity: 0.35,
+          emissiveIntensity: 0.18,
           metalness: 0.6,
           roughness: 0.3,
         });
@@ -1379,9 +1424,9 @@ export const LuxuryHome3D: React.FC<LuxuryHome3DProps> = ({
         group.add(fanBlades);
       } else if (dev.type === 'ac') {
         bulbMat = new THREE.MeshStandardMaterial({
-          color: '#38bdf8',
+          color: dev.on ? '#7dd3fc' : '#334155',
           emissive: '#0ea5e9',
-          emissiveIntensity: 0.45,
+          emissiveIntensity: dev.on ? 3.2 : 0,
         });
         haloMat = new THREE.MeshBasicMaterial({
           color: '#38bdf8',
@@ -1400,15 +1445,17 @@ export const LuxuryHome3D: React.FC<LuxuryHome3DProps> = ({
         const halo = new THREE.Mesh(new THREE.PlaneGeometry(0.85, 0.55), haloMat);
         halo.position.set(0.32, -0.35, 0);
         halo.rotation.y = Math.PI / 2;
+        halo.raycast = () => {};
         group.add(halo);
       } else if (dev.type === 'tv') {
         bulbMat = new THREE.MeshStandardMaterial({
-          color: '#fda4af',
-          emissive: '#f43f5e',
-          emissiveIntensity: 0.3,
+          color: dev.on ? '#bae6fd' : '#11161f',
+          emissive: '#38bdf8',
+          emissiveIntensity: dev.on ? 2.6 : 0,
+          roughness: 0.15,
         });
         haloMat = new THREE.MeshBasicMaterial({
-          color: '#fb7185',
+          color: '#38bdf8',
           transparent: true,
           opacity: 0,
           side: THREE.DoubleSide,
@@ -1429,37 +1476,71 @@ export const LuxuryHome3D: React.FC<LuxuryHome3DProps> = ({
         group.add(stand);
         const halo = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 0.8), haloMat);
         halo.position.z = -0.04;
+        halo.raycast = () => {};
         group.add(halo);
       } else if (dev.type === 'strip') {
         bulbMat = new THREE.MeshStandardMaterial({
-          color: '#fde68a',
-          emissive: '#f59e0b',
-          emissiveIntensity: 0.25,
+          color: dev.on ? '#fff8dc' : '#383e48',
+          emissive: '#ffaa1d',
+          emissiveIntensity: dev.on ? 4.8 : 0,
+          roughness: 0.2,
         });
-        haloMat = new THREE.MeshBasicMaterial({ color: '#f59e0b', transparent: true, opacity: 0.04 });
-        const bar = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.06, 0.08), bulbMat);
-        group.add(bar);
-        group.add(new THREE.Mesh(new THREE.SphereGeometry(0.45, 16, 16), haloMat));
-      } else {
-        bulbMat = new THREE.MeshStandardMaterial({
-          color: '#fef3c7',
-          emissive: '#f59e0b',
-          emissiveIntensity: 0.25,
+        haloMat = new THREE.MeshBasicMaterial({
+          color: '#ffd066',
+          transparent: true,
+          opacity: dev.on ? 0.62 : 0,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
         });
-        haloMat = new THREE.MeshBasicMaterial({ color: '#fbbf24', transparent: true, opacity: 0.04 });
-        group.add(new THREE.Mesh(new THREE.SphereGeometry(0.18, 20, 20), bulbMat));
-        const goldRing = new THREE.Mesh(
-          new THREE.TorusGeometry(0.28, 0.025, 12, 32),
-          new THREE.MeshStandardMaterial({ color: '#f0cb78', metalness: 0.9, roughness: 0.2 })
+        const channel = new THREE.Mesh(
+          new THREE.BoxGeometry(1.16, 0.03, 0.12),
+          new THREE.MeshStandardMaterial({ color: '#2b2e35', metalness: 0.72, roughness: 0.3 })
         );
-        goldRing.rotation.x = Math.PI / 2;
-        group.add(goldRing);
-        group.add(new THREE.Mesh(new THREE.SphereGeometry(0.48, 16, 16), haloMat));
+        channel.position.y = 0.03;
+        group.add(channel);
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.055, 0.08), bulbMat);
+        group.add(bar);
+        const glow = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.45), haloMat);
+        glow.rotation.x = Math.PI / 2;
+        glow.position.y = -0.04;
+        glow.raycast = () => {};
+        group.add(glow);
+      } else {
+        // Sleek recessed architectural downlight
+        bulbMat = new THREE.MeshStandardMaterial({
+          color: dev.on ? '#fff8dc' : '#383e48',
+          emissive: '#ffaa1d',
+          emissiveIntensity: dev.on ? 5.2 : 0,
+          roughness: 0.18,
+        });
+        haloMat = new THREE.MeshBasicMaterial({
+          color: '#ffd066',
+          transparent: true,
+          opacity: dev.on ? 0.76 : 0,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        const trim = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.18, 0.185, 0.04, 24),
+          new THREE.MeshStandardMaterial({ color: '#3a3d42', metalness: 0.78, roughness: 0.28 })
+        );
+        trim.position.y = 0.025;
+        group.add(trim);
+        const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.032, 24), bulbMat);
+        lens.position.y = 0.008;
+        group.add(lens);
+        const glow = new THREE.Mesh(new THREE.CircleGeometry(0.42, 24), haloMat);
+        glow.rotation.x = Math.PI / 2;
+        glow.position.y = -0.02;
+        glow.raycast = () => {};
+        group.add(glow);
       }
 
       const initStrength =
         (dev.type === 'light' || dev.type === 'strip') && dev.on
-          ? Math.max(0.2, dev.level / 100)
+          ? Math.max(0.25, dev.level / 100)
           : 0;
 
       parent.add(group);

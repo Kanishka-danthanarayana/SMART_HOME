@@ -1,0 +1,39 @@
+# AURA Smart Home — Identical Stack for Windows Laptop (Docker Desktop) & Intel Mini PC (Linux)
+# Zero code changes when swapping hardware: copy this folder + .env + ./data to the Intel Mini PC
+# and run `docker compose up -d`.
+
+services:
+  homeassistant:
+    image: ghcr.io/home-assistant/home-assistant:stable
+    container_name: aura-homeassistant
+    restart: unless-stopped
+    ports:
+      - "8123:8123"
+    volumes:
+      - ./data/ha-config:/config
+    environment:
+      - TZ=${TZ:-Asia/Colombo}
+    # On a Linux Intel Mini PC with a USB Zigbee dongle (e.g., SONOFF ZBDongle-E),
+    # uncomment the lines below:
+    # devices:
+    #   - /dev/ttyACM0:/dev/ttyACM0
+
+  aura:
+    build:
+      context: .
+      dockerfile: ha-addon/Dockerfile
+    container_name: aura-hub-bridge
+    restart: unless-stopped
+    depends_on:
+      - homeassistant
+    ports:
+      - "${PORT:-3000}:3000"
+    volumes:
+      - ./data/aura-data:/data
+    environment:
+      - PORT=3000
+      - DATA_DIR=/data
+      - HARDWARE_PROFILE=${HARDWARE_PROFILE:-intel_micro_pc}
+      - ADMIN_TOKEN=${ADMIN_TOKEN:-}
+      - HA_BASE_URL=${DOCKER_HA_BASE_URL:-http://homeassistant:8123}
+      - HA_TOKEN=${HA_TOKEN:-}

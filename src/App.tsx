@@ -14,6 +14,9 @@ import {
   Lock,
   Wifi,
   Globe,
+  LogIn,
+  LogOut,
+  X,
 } from 'lucide-react';
 import { LuxuryHome3D } from './components/LuxuryHome3D';
 import { ControlPanel } from './components/ControlPanel';
@@ -27,15 +30,24 @@ export function App() {
     config,
     setConfig,
     customerSlug,
+    liveMode,
+    authUser,
+    authorizedHomes,
+    activeHomeId,
     connectionStatus,
     connectionMode,
     mixedContentBlocked,
     lastEvent,
     pinPrompt,
     submitPin,
+    login,
+    logout,
+    selectHome,
     linkHomeFromCode,
     connectToHub,
     reconnectNow,
+    fetchHaEntities,
+    saveDeviceMappings,
     toggleDevice,
     setDeviceLevel,
     applyScene,
@@ -64,6 +76,11 @@ export function App() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [pinEntry, setPinEntry] = useState('');
   const [clickToPlaceActive, setClickToPlaceActive] = useState(false);
+  const [signInOpen, setSignInOpen] = useState(false);
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [loginBusy, setLoginBusy] = useState(false);
 
   useEffect(() => {
     const handler = (e: Event) => {
@@ -170,6 +187,46 @@ export function App() {
             <Zap className="w-3.5 h-3.5 text-gold-400" />
             <span className="text-[11px] md:text-xs font-medium text-stone-200">{activeWatts} W</span>
           </div>
+
+          {authUser ? (
+            <div className="flex items-center gap-1.5">
+              {authorizedHomes.length > 1 && (
+                <select
+                  value={activeHomeId}
+                  onChange={(e) => selectHome(e.target.value)}
+                  className="hidden sm:block px-2 py-1.5 rounded-lg bg-white/[0.06] border border-white/10 text-[11px] text-stone-200 outline-none"
+                >
+                  {authorizedHomes.map((h) => (
+                    <option key={h.homeId} value={h.homeId}>
+                      {h.displayName}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <button
+                type="button"
+                onClick={logout}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/[0.05] hover:bg-rose-500/20 border border-white/10 text-xs text-stone-300 transition"
+                title={`Signed in as ${authUser.email} — Sign Out`}
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">Sign Out</span>
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setLoginError(null);
+                setSignInOpen(true);
+              }}
+              className="flex items-center gap-1.5 px-2.5 md:px-3 py-1.5 md:py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-xs font-medium text-sky-200 transition"
+              title="Sign in to your AURA Home Assistant Hub"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Sign In</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -356,6 +413,7 @@ export function App() {
           devices={config.devices}
           floorNames={floorLayers.map((l) => l.name)}
           selectedDeviceId={selectedDeviceId}
+          liveMode={liveMode}
           onSelectDevice={setSelectedDeviceId}
           onToggleDevice={toggleDevice}
           onSetLevel={setDeviceLevel}
@@ -373,6 +431,8 @@ export function App() {
         onRemoveDevice={removeDevice}
         onImportCadBlueprint={importCadBlueprint}
         onResetDefault={resetToDefault}
+        onFetchHaEntities={fetchHaEntities}
+        onSaveDeviceMappings={saveDeviceMappings}
         clickToPlaceActive={clickToPlaceActive}
         setClickToPlaceActive={setClickToPlaceActive}
         pendingDeviceTemplate={pendingDeviceTemplate}
@@ -393,6 +453,71 @@ export function App() {
         onClearPrompt={() => setDeferredPrompt(null)}
         onLinkHome={linkHomeFromCode}
       />
+
+      {/* Customer Hub Sign-In Modal */}
+      {signInOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setLoginBusy(true);
+              setLoginError(null);
+              const res = await login(loginEmail.trim(), loginPassword);
+              setLoginBusy(false);
+              if (res.ok) {
+                setLoginPassword('');
+                setSignInOpen(false);
+              } else {
+                setLoginError(res.error || 'Sign-in failed');
+              }
+            }}
+            className="luxury-glass rounded-2xl w-full max-w-sm p-6 border border-sky-400/30 space-y-4 relative"
+          >
+            <button
+              type="button"
+              onClick={() => setSignInOpen(false)}
+              className="absolute top-3 right-3 p-1.5 rounded-lg text-stone-400 hover:text-white hover:bg-white/10"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            <div className="text-center space-y-1">
+              <div className="w-11 h-11 mx-auto rounded-2xl bg-sky-500/15 border border-sky-400/40 flex items-center justify-center text-sky-300">
+                <LogIn className="w-5 h-5" />
+              </div>
+              <h2 className="font-serif text-xl text-stone-100">AURA Home Sign In</h2>
+              <p className="text-xs text-stone-400">
+                Connect to your authorized home hub for live control.
+              </p>
+            </div>
+            <div className="space-y-2.5">
+              <input
+                type="email"
+                required
+                value={loginEmail}
+                onChange={(e) => setLoginEmail(e.target.value)}
+                placeholder="Email address"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-black/50 border border-white/15 text-sm text-white outline-none focus:border-sky-400"
+              />
+              <input
+                type="password"
+                required
+                value={loginPassword}
+                onChange={(e) => setLoginPassword(e.target.value)}
+                placeholder="Password"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-black/50 border border-white/15 text-sm text-white outline-none focus:border-sky-400"
+              />
+            </div>
+            {loginError && <p className="text-xs text-rose-400">{loginError}</p>}
+            <button
+              type="submit"
+              disabled={loginBusy}
+              className="w-full py-2.5 rounded-xl bg-sky-400 hover:bg-sky-300 disabled:opacity-50 text-slate-950 font-semibold text-sm transition"
+            >
+              {loginBusy ? 'Signing In…' : 'Sign In'}
+            </button>
+          </form>
+        </div>
+      )}
 
       {/* Customer Home PIN Gate */}
       {pinPrompt && (
@@ -438,6 +563,46 @@ export function App() {
       {/* Optional HTTPS -> Local Mixed-Content Hint Pill when Local Wi-Fi fails in Browser */}
       {mixedContentBlocked && config.localHubUrl && (
         <div className="fixed bottom-3 right-3 z-30">
+          {authUser ? (
+            <div className="flex items-center gap-1.5">
+              {authorizedHomes.length > 1 && (
+                <select
+                  value={activeHomeId}
+                  onChange={(e) => selectHome(e.target.value)}
+                  className="hidden sm:block px-2 py-1.5 rounded-lg bg-white/[0.06] border border-white/10 text-[11px] text-stone-200 outline-none"
+                >
+                  {authorizedHomes.map((h) => (
+                    <option key={h.homeId} value={h.homeId}>
+                      {h.displayName}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <button
+                type="button"
+                onClick={logout}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/[0.05] hover:bg-rose-500/20 border border-white/10 text-xs text-stone-300 transition"
+                title={`Signed in as ${authUser.email} — Sign Out`}
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">Sign Out</span>
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setLoginError(null);
+                setSignInOpen(true);
+              }}
+              className="flex items-center gap-1.5 px-2.5 md:px-3 py-1.5 md:py-2 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/30 text-xs font-medium text-sky-200 transition"
+              title="Sign in to your AURA Home Assistant Hub"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Sign In</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setInstallModalOpen(true)}

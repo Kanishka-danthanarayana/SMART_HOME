@@ -242,7 +242,7 @@ varying vec2 vLmNormalXZ;`
         `vec2 lmSamplePos = vLmXZ + vLmNormalXZ * uWallOffset;
 vec2 lmUv = clamp( ( lmSamplePos - uLightBounds.xy ) * uLightBounds.zw, vec2( 0.005 ), vec2( 0.995 ) );
 vec4 lmTex = texture2D( uLightMap, lmUv );
-outgoingLight += diffuseColor.rgb * lmTex.rgb * 2.5;
+outgoingLight += ( diffuseColor.rgb * 2.8 + vec3( 0.46, 0.32, 0.11 ) ) * lmTex.rgb;
 #include <opaque_fragment>`
       );
   };

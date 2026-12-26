@@ -1,9 +1,11 @@
 import {
   PagesEnv,
   ProjectRow,
+  constantTimeEqual,
   ensureProjectsSchema,
   isAuthorizedAdmin,
   jsonResponse,
+  requireAdminResponse,
   sanitizeSlug,
 } from '../_shared';
 
@@ -34,13 +36,10 @@ export const onRequestGet = async (context: {
   const adminMode =
     new URL(request.url).searchParams.get('admin') === '1' && isAuthorizedAdmin(request, env);
 
-  const providedPin = (
-    request.headers.get('X-Home-Pin') ||
-    new URL(request.url).searchParams.get('pin') ||
-    ''
-  ).trim();
+  // Accept customer PIN strictly via header (never via URL query string).
+  const providedPin = (request.headers.get('X-Home-Pin') || '').trim();
 
-  if (!adminMode && row.pin && providedPin !== row.pin) {
+  if (!adminMode && row.pin && !constantTimeEqual(providedPin, row.pin)) {
     return jsonResponse(
       {
         requiresPin: true,
@@ -53,7 +52,9 @@ export const onRequestGet = async (context: {
   }
 
   const aiBlueprint = JSON.parse(row.ai_blueprint_json || '{}');
-  const homeConfig = JSON.parse(row.home_config_json || '{}');
+  const rawHomeConfig = JSON.parse(row.home_config_json || '{}') as Record<string, unknown>;
+  // Never leak stored hub tokens or PINs inside nested homeConfig blobs.
+  const { hubToken: _ht, pin: _p, ...safeHomeConfig } = rawHomeConfig;
 
   const payload: Record<string, unknown> = {
     slug: row.slug,
@@ -61,15 +62,16 @@ export const onRequestGet = async (context: {
     homeName: row.home_name,
     localHubUrl: row.local_hub_url,
     remoteHubUrl: row.remote_hub_url,
-    hubToken: row.hub_token,
+    hasHubConfigured: Boolean(row.local_hub_url || row.remote_hub_url),
     hasPin: Boolean(row.pin),
     updatedAt: row.updated_at,
     aiBlueprint,
-    homeConfig,
+    homeConfig: safeHomeConfig,
   };
 
   if (adminMode) {
     payload.pin = row.pin;
+    payload.hasHubSecret = Boolean(row.hub_token);
     payload.cadProject = JSON.parse(row.cad_project_json || '{}');
   }
 
@@ -82,9 +84,8 @@ export const onRequestDelete = async (context: {
   params: { slug?: string };
 }) => {
   const { request, env, params } = context;
-  if (!isAuthorizedAdmin(request, env)) {
-    return jsonResponse({ error: 'Unauthorized — invalid Admin Token' }, 401);
-  }
+  const authErr = requireAdminResponse(request, env);
+  if (authErr) return authErr;
   if (!env.DB) {
     return jsonResponse({ error: 'Cloudflare D1 binding "DB" is not configured' }, 503);
   }

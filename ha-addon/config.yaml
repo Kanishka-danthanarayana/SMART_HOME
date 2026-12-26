@@ -1,0 +1,27 @@
+name: "AURA Smart Home 3D Studio & Hub Bridge"
+version: "1.0.0"
+slug: "aura_smart_home"
+description: "Interactive 3D Digital Twin, 2D CAD Studio, and secure Home Assistant bridge for Intel N100 Mini PC and Raspberry Pi 5."
+arch:
+  - amd64
+  - aarch64
+startup: services
+boot: auto
+init: false
+ingress: true
+ingress_port: 3000
+panel_icon: "mdi:home-floor-3d"
+panel_title: "AURA 3D"
+homeassistant_api: true
+ports:
+  3000/tcp: 3000
+ports_description:
+  3000/tcp: "AURA 3D App & API (optional direct LAN access)"
+options:
+  admin_token: ""
+  home_id: "home_01"
+  hardware_profile: "intel_n100_mini_pc"
+schema:
+  admin_token: password
+  home_id: str
+  hardware_profile: list(intel_n100_mini_pc|raspberry_pi_5|ha_green)

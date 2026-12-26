@@ -936,7 +936,36 @@ export const SidePanel: React.FC<SidePanelProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="text-[11px] text-slate-400 block mb-0.5">Zigbee Topic</label>
+                  <label className="text-[11px] text-slate-400 block mb-0.5">Status</label>
+                  <select
+                    value={selectedDevice.installationStatus || 'proposed'}
+                    onChange={(e) =>
+                      updateDevice(selectedDevice.id, {
+                        installationStatus: e.target.value as 'proposed' | 'installed',
+                      })
+                    }
+                    className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white"
+                  >
+                    <option value="proposed">Proposed (Quote)</option>
+                    <option value="installed">Installed (Live)</option>
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-[11px] text-slate-400 block mb-0.5">HA Entity ID</label>
+                  <input
+                    type="text"
+                    placeholder="light.living_main"
+                    value={selectedDevice.entityId || ''}
+                    onChange={(e) =>
+                      updateDevice(selectedDevice.id, { entityId: e.target.value })
+                    }
+                    className="w-full px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 font-mono text-[11px] text-sky-200"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] text-slate-400 block mb-0.5">Zigbee / Ref</label>
                   <input
                     type="text"
                     value={selectedDevice.zigbeeTopic}
@@ -947,6 +976,9 @@ export const SidePanel: React.FC<SidePanelProps> = ({
                   />
                 </div>
               </div>
+              <p className="text-[10px] text-slate-500 font-mono truncate">
+                Device ID: {selectedDevice.deviceId || selectedDevice.id}
+              </p>
             </div>
           )}
         </div>
