@@ -35,12 +35,32 @@ import {
   FolderKanban,
   Layers,
   FileSpreadsheet,
+  ScanLine,
+  Blinds,
+  MoveHorizontal,
+  Car,
 } from 'lucide-react';
 import { CadCanvas } from './components/CadCanvas';
 import { CadHome3DView } from './components/CadHome3DView';
 import { SidePanel } from './components/SidePanel';
 import { ProjectsManagerModal } from './components/ProjectsManagerModal';
 import { QuotationModal } from './components/QuotationModal';
+import {
+  feetToMeters,
+  formatLength,
+  formatSignedLength,
+  fromDisplayValue,
+  getDisplayUnits,
+  POLE_PRESETS_FEET,
+  POLE_PRESETS_METERS,
+  toDisplayValue,
+  unitSuffix,
+} from './utils/units';
+import {
+  CAR_COLOR_PRESETS,
+  VEHICLE_SPECS,
+  VehicleModelId,
+} from '../../shared/carBuilder';
 import {
   BlueprintProject,
   DeviceElement,
@@ -50,13 +70,15 @@ import {
   RectElement,
   RoofPointElement,
   ToolType,
+  VehicleElement,
 } from './types';
 
 const STORAGE_KEY = 'aura_cad_blueprint_v1';
 
 const INITIAL_PROJECT: BlueprintProject = {
   projectName: 'Customer Home Blueprint',
-  gridSizeMeters: 0.5,
+  displayUnits: 'feet',
+  gridSizeMeters: feetToMeters(1),
   autoStraighten: true,
   snapToGrid: true,
   layers: [
@@ -120,7 +142,26 @@ export function App() {
   const [defaultStairCutAbove, setDefaultStairCutAbove] = useState(true);
   const [defaultPoleShape, setDefaultPoleShape] = useState<PoleElement['shape']>('square');
   const [defaultPoleSize, setDefaultPoleSize] = useState(0.25);
+  const [defaultPoleHeightMode, setDefaultPoleHeightMode] = useState<'default' | 'custom' | 'to_roof'>('default');
+  const [defaultPoleHeightMeters, setDefaultPoleHeightMeters] = useState(1.524);
+  const [defaultCarModel, setDefaultCarModel] = useState<VehicleModelId>('honda_grace_2015');
+  const [defaultCarRotationDeg, setDefaultCarRotationDeg] = useState(0);
+  const [defaultCarColor, setDefaultCarColor] = useState<string>(VEHICLE_SPECS.honda_grace_2015.defaultColor);
   const [defaultRoofPointLevel, setDefaultRoofPointLevel] = useState(1);
+  const [defaultWallHeightMode, setDefaultWallHeightMode] = useState<'default' | 'custom' | 'to_roof'>('default');
+  const [defaultWallHeightMeters, setDefaultWallHeightMeters] = useState(1.2192);
+  const [defaultOpeningBottomMode, setDefaultOpeningBottomMode] = useState<'floor' | 'custom'>('custom');
+  const [defaultOpeningBottomMeters, setDefaultOpeningBottomMeters] = useState(0.9144);
+  const [defaultOpeningTopMode, setDefaultOpeningTopMode] = useState<'wall_top' | 'custom'>('custom');
+  const [defaultOpeningTopMeters, setDefaultOpeningTopMeters] = useState(2.1336);
+  const [defaultWindowStyle, setDefaultWindowStyle] = useState<'half' | 'full'>('half');
+  const [defaultRollerState, setDefaultRollerState] = useState<'closed' | 'half' | 'open'>('half');
+  const [defaultGateStyle, setDefaultGateStyle] = useState<'sliding' | 'swing'>('sliding');
+  const [defaultGatePoleShape, setDefaultGatePoleShape] = useState<'square' | 'round'>('square');
+  const [defaultGatePoleSize, setDefaultGatePoleSize] = useState(0.28);
+  const [defaultGateOpenState, setDefaultGateOpenState] = useState<'closed' | 'half' | 'open'>('half');
+  const [drawingStairCutForId, setDrawingStairCutForId] = useState<string | null>(null);
+  const [drawingStairTopSlabForId, setDrawingStairTopSlabForId] = useState<string | null>(null);
   const [pendingFloorZonePoints, setPendingFloorZonePoints] = useState<Array<{ x: number; y: number }> | null>(null);
   const [pendingFloorZonePercent, setPendingFloorZonePercent] = useState<number>(50);
   const [pendingFloorZoneLabel, setPendingFloorZoneLabel] = useState<string>('');
@@ -128,6 +169,7 @@ export function App() {
     lines: LineElement[];
     rects: RectElement[];
     poles: PoleElement[];
+    cars: VehicleElement[];
     roofPoints: RoofPointElement[];
     floorZones: FloorZoneElement[];
     devices: DeviceElement[];
@@ -138,12 +180,14 @@ export function App() {
   const latestProjectRef = useRef<BlueprintProject>(project);
   latestProjectRef.current = project;
   const embeddedModeRef = useRef<boolean>(false);
+  const hasLoadedFromParentRef = useRef<boolean>(false);
   const suppressNextDirtyRef = useRef<boolean>(false);
 
   const buildCompactAiBlueprint = (proj: BlueprintProject) => ({
     schema: 'aura-2d-cad-v1',
     projectName: proj.projectName,
     units: 'meters',
+    displayUnits: getDisplayUnits(proj),
     coordinateSystem: {
       x: 'left-to-right',
       y: 'top-to-bottom (front-to-back)',
@@ -158,20 +202,31 @@ export function App() {
         ? {
             parentFloorId: l.parentLayerId,
             roofOrder: l.roofOrder ?? 1,
+            ...(l.roofHeightMode === 'custom'
+              ? {
+                  roofHeightMode: 'custom' as const,
+                  roofLowMeters: l.roofLowMeters,
+                  roofHighMeters: l.roofHighMeters,
+                }
+              : {}),
           }
         : {}),
     })),
     walls: proj.lines.filter((l) => l.kind === 'wall'),
     windows: proj.lines.filter((l) => l.kind === 'window'),
+    wallOpenings: proj.lines.filter((l) => l.kind === 'wall_opening'),
     doors: proj.lines.filter((l) => l.kind === 'door'),
+    rollerDoors: proj.lines.filter((l) => l.kind === 'roller_door'),
     glassWalls: proj.lines.filter((l) => l.kind === 'glass'),
     fences: proj.lines.filter((l) => l.kind === 'fence'),
+    slidingGates: proj.lines.filter((l) => l.kind === 'sliding_gate'),
     balconyEdges: proj.lines.filter((l) => l.kind === 'balcony'),
     floorSlabs: proj.lines.filter((l) => l.kind === 'floor_slab'),
     floorCuts: proj.lines.filter((l) => l.kind === 'floor_cut'),
     floorZones: proj.floorZones || [],
     balconies: proj.rects.filter((r) => r.kind === 'balcony'),
     poles: proj.poles || [],
+    cars: proj.cars || [],
     staircases: proj.rects.filter((r) => r.kind === 'staircase'),
     roof: {
       slopes: proj.rects.filter((r) => r.kind === 'roof_slope'),
@@ -182,6 +237,24 @@ export function App() {
   });
 
   useEffect(() => {
+    if (window.parent !== window) {
+      if (!hasLoadedFromParentRef.current) return;
+      if (suppressNextPushRef.current) {
+        suppressNextPushRef.current = false;
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        window.parent.postMessage(
+          {
+            type: 'aura-cad-autosave',
+            project,
+            aiBlueprint: buildCompactAiBlueprint(project),
+          },
+          '*'
+        );
+      }, 650);
+      return () => window.clearTimeout(timer);
+    }
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(project));
     } catch {
@@ -191,7 +264,14 @@ export function App() {
       suppressNextPushRef.current = false;
       return;
     }
-    if (project.lines.length === 0 && project.rects.length === 0) return;
+    if (
+      project.lines.length === 0 &&
+      project.rects.length === 0 &&
+      (project.poles || []).length === 0 &&
+      (project.cars || []).length === 0
+    ) {
+      return;
+    }
     const timer = window.setTimeout(() => {
       const now = Date.now();
       lastSyncUpdatedAtRef.current = now;
@@ -211,6 +291,7 @@ export function App() {
 
   // Load PC design on fresh phone browsers (or push PC design if server has none yet)
   useEffect(() => {
+    if (window.parent !== window) return;
     let active = true;
     const syncInitial = async () => {
       try {
@@ -281,6 +362,7 @@ export function App() {
         };
         suppressNextDirtyRef.current = true;
         suppressNextPushRef.current = true;
+        hasLoadedFromParentRef.current = true;
         setHistory([]);
         setSelectedIds([]);
         setProject(normalized);
@@ -387,6 +469,20 @@ export function App() {
     setSelectedIds([id]);
   };
 
+  const handleAddCar = (car: Omit<VehicleElement, 'id'>) => {
+    pushHistory(project);
+    const id = `car-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setProject((p) => ({ ...p, cars: [...(p.cars || []), { ...car, id }] }));
+    setSelectedIds([id]);
+  };
+
+  const handleUpdateCar = (id: string, patch: Partial<VehicleElement>) => {
+    setProject((p) => ({
+      ...p,
+      cars: (p.cars || []).map((c) => (c.id === id ? { ...c, ...patch } : c)),
+    }));
+  };
+
   const handleAddRoofPoint = (pt: Omit<RoofPointElement, 'id'>) => {
     pushHistory(project);
     const id = `rpoint-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -431,8 +527,17 @@ export function App() {
     dy: number,
     origins: {
       lines: Record<string, { x1: number; y1: number; x2: number; y2: number }>;
-      rects: Record<string, { x: number; y: number }>;
+      rects: Record<
+        string,
+        {
+          x: number;
+          y: number;
+          cutRect?: { x: number; y: number; w: number; h: number };
+          topSlabRect?: { x: number; y: number; w: number; h: number };
+        }
+      >;
       poles: Record<string, { x: number; y: number }>;
+      cars?: Record<string, { x: number; y: number }>;
       roofPoints: Record<string, { x: number; y: number }>;
       floorZones: Record<string, Array<{ x: number; y: number }>>;
       devices: Record<string, { x: number; y: number }>;
@@ -453,15 +558,45 @@ export function App() {
             }
           : l
       ),
-      rects: p.rects.map((rect) =>
-        idSet.has(rect.id) && origins.rects[rect.id]
-          ? { ...rect, x: r(origins.rects[rect.id].x + dx), y: r(origins.rects[rect.id].y + dy) }
-          : rect
-      ),
+      rects: p.rects.map((rect) => {
+        const orig = origins.rects[rect.id];
+        if (!idSet.has(rect.id) || !orig) return rect;
+        return {
+          ...rect,
+          x: r(orig.x + dx),
+          y: r(orig.y + dy),
+          ...(orig.cutRect
+            ? {
+                cutRect: {
+                  ...orig.cutRect,
+                  x: r(orig.cutRect.x + dx),
+                  y: r(orig.cutRect.y + dy),
+                },
+              }
+            : {}),
+          ...(orig.topSlabRect && rect.topSlab
+            ? {
+                topSlab: {
+                  ...rect.topSlab,
+                  rect: {
+                    ...orig.topSlabRect,
+                    x: r(orig.topSlabRect.x + dx),
+                    y: r(orig.topSlabRect.y + dy),
+                  },
+                },
+              }
+            : {}),
+        };
+      }),
       poles: (p.poles || []).map((pole) =>
         idSet.has(pole.id) && origins.poles[pole.id]
           ? { ...pole, x: r(origins.poles[pole.id].x + dx), y: r(origins.poles[pole.id].y + dy) }
           : pole
+      ),
+      cars: (p.cars || []).map((car) =>
+        idSet.has(car.id) && origins.cars?.[car.id]
+          ? { ...car, x: r(origins.cars[car.id].x + dx), y: r(origins.cars[car.id].y + dy) }
+          : car
       ),
       roofPoints: (p.roofPoints || []).map((rp) =>
         idSet.has(rp.id) && origins.roofPoints[rp.id]
@@ -496,6 +631,7 @@ export function App() {
       lines: p.lines.filter((l) => !idSet.has(l.id)),
       rects: p.rects.filter((r) => !idSet.has(r.id)),
       poles: (p.poles || []).filter((pole) => !idSet.has(pole.id)),
+      cars: (p.cars || []).filter((car) => !idSet.has(car.id)),
       roofPoints: (p.roofPoints || []).filter((rp) => !idSet.has(rp.id)),
       floorZones: (p.floorZones || []).filter((fz) => !idSet.has(fz.id)),
       devices: p.devices.filter((d) => !idSet.has(d.id)),
@@ -513,6 +649,9 @@ export function App() {
       rects: p.rects.map((r) => (idSet.has(r.id) ? { ...r, layerId: targetLayerId } : r)),
       poles: (p.poles || []).map((pole) =>
         idSet.has(pole.id) ? { ...pole, layerId: targetLayerId } : pole
+      ),
+      cars: (p.cars || []).map((car) =>
+        idSet.has(car.id) ? { ...car, layerId: targetLayerId } : car
       ),
       roofPoints: (p.roofPoints || []).map((rp) =>
         idSet.has(rp.id) ? { ...rp, layerId: targetLayerId } : rp
@@ -553,6 +692,13 @@ export function App() {
         newIds.push(id);
         return { ...pole, id, layerId: targetLayerId };
       });
+    const copiedCars = (project.cars || [])
+      .filter((car) => idSet.has(car.id))
+      .map((car, idx) => {
+        const id = `car-${Date.now()}-${idx}-${suffix}`;
+        newIds.push(id);
+        return { ...car, id, layerId: targetLayerId };
+      });
     const copiedRoofPoints = (project.roofPoints || [])
       .filter((rp) => idSet.has(rp.id))
       .map((rp, idx) => {
@@ -580,6 +726,7 @@ export function App() {
       lines: [...p.lines, ...copiedLines],
       rects: [...p.rects, ...copiedRects],
       poles: [...(p.poles || []), ...copiedPoles],
+      cars: [...(p.cars || []), ...copiedCars],
       roofPoints: [...(p.roofPoints || []), ...copiedRoofPoints],
       floorZones: [...(p.floorZones || []), ...copiedFloorZones],
       devices: [...p.devices, ...copiedDevices],
@@ -594,6 +741,7 @@ export function App() {
     const lines = project.lines.filter((l) => idSet.has(l.id));
     const rects = project.rects.filter((r) => idSet.has(r.id));
     const poles = (project.poles || []).filter((p) => idSet.has(p.id));
+    const cars = (project.cars || []).filter((c) => idSet.has(c.id));
     const roofPoints = (project.roofPoints || []).filter((rp) => idSet.has(rp.id));
     const floorZones = (project.floorZones || []).filter((fz) => idSet.has(fz.id));
     const devices = project.devices.filter((d) => idSet.has(d.id));
@@ -601,11 +749,12 @@ export function App() {
       lines.length +
       rects.length +
       poles.length +
+      cars.length +
       roofPoints.length +
       floorZones.length +
       devices.length;
     if (count === 0) return;
-    setClipboard({ lines, rects, poles, roofPoints, floorZones, devices });
+    setClipboard({ lines, rects, poles, cars, roofPoints, floorZones, devices });
     setClipboardNotice(`Copied ${count} item${count > 1 ? 's' : ''}`);
     setTimeout(() => setClipboardNotice(null), 1800);
   };
@@ -632,6 +781,11 @@ export function App() {
       newIds.push(id);
       return { ...pole, id, layerId: targetLayerId };
     });
+    const pastedCars = (clipboard.cars || []).map((car, idx) => {
+      const id = `car-${Date.now()}-${idx}-${suffix}`;
+      newIds.push(id);
+      return { ...car, id, layerId: targetLayerId };
+    });
     const pastedRoofPoints = clipboard.roofPoints.map((rp, idx) => {
       const id = `rpoint-${Date.now()}-${idx}-${suffix}`;
       newIds.push(id);
@@ -653,6 +807,7 @@ export function App() {
       lines: [...p.lines, ...pastedLines],
       rects: [...p.rects, ...pastedRects],
       poles: [...(p.poles || []), ...pastedPoles],
+      cars: [...(p.cars || []), ...pastedCars],
       roofPoints: [...(p.roofPoints || []), ...pastedRoofPoints],
       floorZones: [...(p.floorZones || []), ...pastedFloorZones],
       devices: [...p.devices, ...pastedDevices],
@@ -670,6 +825,7 @@ export function App() {
       lines: p.lines.filter((l) => l.id !== id),
       rects: p.rects.filter((r) => r.id !== id),
       poles: (p.poles || []).filter((pole) => pole.id !== id),
+      cars: (p.cars || []).filter((car) => car.id !== id),
       roofPoints: (p.roofPoints || []).filter((rp) => rp.id !== id),
       floorZones: (p.floorZones || []).filter((fz) => fz.id !== id),
       devices: p.devices.filter((d) => d.id !== id),
@@ -793,6 +949,14 @@ export function App() {
           pole.y < box.y ||
           pole.y > box.y + box.h
       ),
+      cars: (p.cars || []).filter(
+        (car) =>
+          car.layerId !== p.activeLayerId ||
+          car.x < box.x ||
+          car.x > box.x + box.w ||
+          car.y < box.y ||
+          car.y > box.y + box.h
+      ),
       roofPoints: (p.roofPoints || []).filter(
         (rp) =>
           rp.layerId !== p.activeLayerId ||
@@ -872,6 +1036,7 @@ export function App() {
     schema: 'aura-2d-cad-v1',
     projectName: project.projectName,
     units: 'meters',
+    displayUnits: getDisplayUnits(project),
     coordinateSystem: {
       x: 'left-to-right',
       y: 'top-to-bottom (front-to-back)',
@@ -886,6 +1051,13 @@ export function App() {
         ? {
             parentFloorId: l.parentLayerId,
             roofOrder: l.roofOrder ?? 1,
+            ...(l.roofHeightMode === 'custom'
+              ? {
+                  roofHeightMode: 'custom' as const,
+                  roofLowMeters: l.roofLowMeters,
+                  roofHighMeters: l.roofHighMeters,
+                }
+              : {}),
             stackNote:
               (l.roofOrder ?? 1) === 1
                 ? `Builds directly at ceiling level of floor "${
@@ -899,15 +1071,19 @@ export function App() {
     })),
     walls: project.lines.filter((l) => l.kind === 'wall'),
     windows: project.lines.filter((l) => l.kind === 'window'),
+    wallOpenings: project.lines.filter((l) => l.kind === 'wall_opening'),
     doors: project.lines.filter((l) => l.kind === 'door'),
+    rollerDoors: project.lines.filter((l) => l.kind === 'roller_door'),
     glassWalls: project.lines.filter((l) => l.kind === 'glass'),
     fences: project.lines.filter((l) => l.kind === 'fence'),
+    slidingGates: project.lines.filter((l) => l.kind === 'sliding_gate'),
     balconyEdges: project.lines.filter((l) => l.kind === 'balcony'),
     floorSlabs: project.lines.filter((l) => l.kind === 'floor_slab'),
     floorCuts: project.lines.filter((l) => l.kind === 'floor_cut'),
     floorZones: project.floorZones || [],
     balconies: project.rects.filter((r) => r.kind === 'balcony'),
     poles: project.poles || [],
+    cars: project.cars || [],
     staircases: project.rects.filter((r) => r.kind === 'staircase'),
     roof: {
       heightRule:
@@ -920,10 +1096,21 @@ export function App() {
   });
 
   const handleSaveProject = () => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(project));
-    } catch {
-      // ignore storage quota errors
+    if (window.parent !== window && hasLoadedFromParentRef.current) {
+      window.parent.postMessage(
+        {
+          type: 'aura-cad-save-now',
+          project,
+          aiBlueprint: buildCompactAiBlueprint(project),
+        },
+        '*'
+      );
+    } else {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(project));
+      } catch {
+        // ignore storage quota errors
+      }
     }
     // Also download full editable project backup (includes referenceImage & layer opacity)
     const fullProject = {
@@ -971,9 +1158,12 @@ export function App() {
           const mergedLines: LineElement[] = data.lines || [
             ...(data.walls || []),
             ...(data.windows || []),
+            ...(data.wallOpenings || []),
             ...(data.doors || []),
+            ...(data.rollerDoors || []),
             ...(data.glassWalls || []),
             ...(data.fences || []),
+            ...(data.slidingGates || []),
             ...(data.balconyEdges || []),
             ...(data.floorSlabs || []),
             ...(data.floorCuts || []),
@@ -987,6 +1177,7 @@ export function App() {
           setProject((p) => ({
             ...p,
             projectName: data.projectName || p.projectName,
+            displayUnits: data.displayUnits || p.displayUnits || 'feet',
             gridSizeMeters: data.gridSizeMeters || p.gridSizeMeters,
             autoStraighten: data.autoStraighten ?? p.autoStraighten,
             snapToGrid: data.snapToGrid ?? p.snapToGrid,
@@ -1000,6 +1191,7 @@ export function App() {
             lines: mergedLines,
             rects: mergedRects,
             poles: data.poles || [],
+            cars: data.cars || [],
             roofPoints: data.roof?.heightPoints || data.roofPoints || [],
             floorZones: data.floorZones || [],
             devices: data.smartDevices || data.devices || [],
@@ -1029,7 +1221,9 @@ export function App() {
       tools: [
         { id: 'wall', label: 'Wall Pen', icon: PenTool, color: 'text-slate-100' },
         { id: 'door', label: 'Door', icon: DoorOpen, color: 'text-amber-400' },
+        { id: 'roller_door', label: 'Roller Door', icon: Blinds, color: 'text-blue-400' },
         { id: 'window', label: 'Window', icon: AppWindow, color: 'text-sky-400' },
+        { id: 'wall_opening', label: 'Opening', icon: ScanLine, color: 'text-orange-400' },
         { id: 'glass', label: 'Glass Wall', icon: PanelTop, color: 'text-teal-400' },
         { id: 'staircase', label: 'Staircase', icon: Footprints, color: 'text-violet-400' },
         { id: 'balcony', label: 'Balcony', icon: Columns, color: 'text-amber-300' },
@@ -1038,6 +1232,8 @@ export function App() {
         { id: 'floor_level', label: 'Split Level %', icon: ArrowUpDown, color: 'text-teal-300' },
         { id: 'pole', label: 'Pole', icon: Square, color: 'text-amber-200' },
         { id: 'fence', label: 'Fence', icon: Fence, color: 'text-lime-400' },
+        { id: 'sliding_gate', label: 'Sliding Gate', icon: MoveHorizontal, color: 'text-emerald-400' },
+        { id: 'car', label: 'Car (Grace)', icon: Car, color: 'text-sky-300' },
       ],
     },
     {
@@ -1220,6 +1416,7 @@ export function App() {
                   lines: [],
                   rects: [],
                   poles: [],
+                  cars: [],
                   roofPoints: [],
                   floorZones: [],
                   devices: [],
@@ -1311,13 +1508,18 @@ export function App() {
           )}
 
           {/* Floating Pole Bar — shown ONLY when Pole tool is active */}
-          {activeTool === 'pole' && (
-            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 max-w-[94%] overflow-x-auto no-scrollbar flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900/95 border border-amber-400/50 shadow-xl text-xs backdrop-blur">
+          {activeTool === 'pole' && (() => {
+            const unit = getDisplayUnits(project);
+            const uSuffix = unitSuffix(unit);
+            const sizes = unit === 'feet' ? POLE_PRESETS_FEET : POLE_PRESETS_METERS;
+            const step = unit === 'feet' ? 0.5 : 0.1;
+            return (
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 max-w-[95%] flex flex-wrap items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900/95 border border-amber-400/50 shadow-xl text-xs backdrop-blur">
               <span className="text-amber-300 font-semibold">Pole Type:</span>
               <button
                 type="button"
                 onClick={() => setDefaultPoleShape('square')}
-                className={`px-2.5 py-1 rounded font-semibold transition ${
+                className={`px-2 py-1 rounded font-semibold transition ${
                   defaultPoleShape === 'square'
                     ? 'bg-amber-400 text-slate-950'
                     : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
@@ -1328,7 +1530,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setDefaultPoleShape('round')}
-                className={`px-2.5 py-1 rounded font-semibold transition ${
+                className={`px-2 py-1 rounded font-semibold transition ${
                   defaultPoleShape === 'round'
                     ? 'bg-amber-400 text-slate-950'
                     : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
@@ -1338,22 +1540,79 @@ export function App() {
               </button>
               <div className="w-px h-4 bg-slate-700 mx-0.5" />
               <span className="text-slate-400">Size:</span>
-              {[0.2, 0.25, 0.35, 0.5].map((sz) => (
-                <button
-                  key={sz}
-                  type="button"
-                  onClick={() => setDefaultPoleSize(sz)}
-                  className={`px-1.5 py-1 rounded font-mono text-[11px] transition ${
-                    defaultPoleSize === sz
-                      ? 'bg-sky-500 text-slate-950 font-bold'
-                      : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
-                  }`}
-                >
-                  {sz}m
-                </button>
-              ))}
+              {sizes.map((sz) => {
+                const metersVal = unit === 'feet' ? feetToMeters(sz) : sz;
+                const active = Math.abs(defaultPoleSize - metersVal) < 0.015;
+                return (
+                  <button
+                    key={sz}
+                    type="button"
+                    onClick={() => setDefaultPoleSize(metersVal)}
+                    className={`px-1.5 py-1 rounded font-mono text-[11px] transition ${
+                      active
+                        ? 'bg-sky-500 text-slate-950 font-bold'
+                        : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                    }`}
+                  >
+                    {sz}
+                    {uSuffix}
+                  </button>
+                );
+              })}
+              <div className="w-px h-4 bg-slate-700 mx-0.5" />
+              <span className="text-teal-300 font-semibold whitespace-nowrap">Height:</span>
+              <button
+                type="button"
+                onClick={() => setDefaultPoleHeightMode('default')}
+                className={`px-2 py-1 rounded font-semibold transition whitespace-nowrap ${
+                  defaultPoleHeightMode === 'default'
+                    ? 'bg-amber-400 text-slate-950'
+                    : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                }`}
+              >
+                Default
+              </button>
+              <button
+                type="button"
+                onClick={() => setDefaultPoleHeightMode('custom')}
+                className={`px-2 py-1 rounded font-semibold transition whitespace-nowrap ${
+                  defaultPoleHeightMode === 'custom'
+                    ? 'bg-amber-300 text-slate-950'
+                    : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                }`}
+              >
+                Custom
+              </button>
+              {defaultPoleHeightMode === 'custom' && (
+                <div className="flex items-center gap-1">
+                  <input
+                    type="number"
+                    step={step}
+                    min={0.5}
+                    value={toDisplayValue(defaultPoleHeightMeters, unit, 2)}
+                    onChange={(e) => {
+                      const m = Math.max(0.15, fromDisplayValue(Number(e.target.value) || 0.5, unit));
+                      setDefaultPoleHeightMeters(Number(m.toFixed(4)));
+                    }}
+                    className="w-16 px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-white font-mono text-[11px]"
+                  />
+                  <span className="text-slate-400 text-[11px]">{uSuffix}</span>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => setDefaultPoleHeightMode('to_roof')}
+                className={`px-2 py-1 rounded font-semibold transition whitespace-nowrap ${
+                  defaultPoleHeightMode === 'to_roof'
+                    ? 'bg-teal-400 text-slate-950'
+                    : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                }`}
+              >
+                Fill to Roof
+              </button>
             </div>
-          )}
+            );
+          })()}
 
           {/* Floating Staircase Bar — shown ONLY when Staircase tool is active */}
           {activeTool === 'staircase' && (
@@ -1449,16 +1708,393 @@ export function App() {
             </div>
           )}
 
+          {/* Floating Roller Door Bar — shown ONLY when Roller Door tool is active */}
+          {activeTool === 'roller_door' && (
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 max-w-[94%] flex flex-wrap items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900/95 border border-blue-400/50 shadow-xl text-xs backdrop-blur">
+              <span className="text-blue-300 font-semibold">Roller Shutter:</span>
+              {(['closed', 'half', 'open'] as const).map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setDefaultRollerState(st)}
+                  className={`px-2.5 py-1 rounded font-semibold transition ${
+                    defaultRollerState === st
+                      ? 'bg-blue-400 text-slate-950'
+                      : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                  }`}
+                >
+                  {st === 'closed' ? 'Closed' : st === 'open' ? 'Open' : 'Half Open'}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Floating Sliding Gate Bar (always includes Both Side Poles) */}
+          {activeTool === 'sliding_gate' && (() => {
+            const unit = getDisplayUnits(project);
+            const presets = unit === 'feet' ? POLE_PRESETS_FEET : POLE_PRESETS_METERS;
+            return (
+              <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 max-w-[95%] flex flex-wrap items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900/95 border border-emerald-400/50 shadow-xl text-xs backdrop-blur">
+                <span className="text-emerald-300 font-semibold">Gate:</span>
+                <button
+                  type="button"
+                  onClick={() => setDefaultGateStyle('sliding')}
+                  className={`px-2 py-1 rounded font-semibold transition ${
+                    defaultGateStyle === 'sliding'
+                      ? 'bg-emerald-400 text-slate-950'
+                      : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                  }`}
+                >
+                  Sliding
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDefaultGateStyle('swing')}
+                  className={`px-2 py-1 rounded font-semibold transition ${
+                    defaultGateStyle === 'swing'
+                      ? 'bg-emerald-400 text-slate-950'
+                      : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                  }`}
+                >
+                  Swing
+                </button>
+                <div className="w-px h-4 bg-slate-700 mx-0.5" />
+                <span className="text-amber-200 font-semibold">Both Side Poles:</span>
+                <button
+                  type="button"
+                  onClick={() => setDefaultGatePoleShape('square')}
+                  className={`px-2 py-1 rounded font-semibold transition ${
+                    defaultGatePoleShape === 'square'
+                      ? 'bg-amber-400 text-slate-950'
+                      : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                  }`}
+                >
+                  Square
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDefaultGatePoleShape('round')}
+                  className={`px-2 py-1 rounded font-semibold transition ${
+                    defaultGatePoleShape === 'round'
+                      ? 'bg-amber-400 text-slate-950'
+                      : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                  }`}
+                >
+                  Round
+                </button>
+                {presets.slice(1, 4).map((sz) => {
+                  const metersVal = unit === 'feet' ? feetToMeters(sz) : sz;
+                  const active = Math.abs(defaultGatePoleSize - metersVal) < 0.02;
+                  return (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() => setDefaultGatePoleSize(Number(metersVal.toFixed(4)))}
+                      className={`px-1.5 py-1 rounded font-mono text-[11px] transition ${
+                        active
+                          ? 'bg-amber-300 text-slate-950 font-bold'
+                          : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                      }`}
+                    >
+                      {sz}
+                      {unitSuffix(unit)}
+                    </button>
+                  );
+                })}
+                <div className="w-px h-4 bg-slate-700 mx-0.5" />
+                {(['closed', 'half', 'open'] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setDefaultGateOpenState(st)}
+                    className={`px-2 py-1 rounded font-semibold transition ${
+                      defaultGateOpenState === st
+                        ? 'bg-sky-400 text-slate-950'
+                        : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                    }`}
+                  >
+                    {st === 'closed' ? 'Closed' : st === 'open' ? 'Open' : 'Half'}
+                  </button>
+                ))}
+              </div>
+            );
+          })()}
+
+          {/* Floating Window Height Bar — shown ONLY when Window tool is active */}
+          {activeTool === 'window' && (
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 max-w-[94%] flex flex-wrap items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900/95 border border-sky-400/50 shadow-xl text-xs backdrop-blur">
+              <span className="text-sky-300 font-semibold">Window Type:</span>
+              <button
+                type="button"
+                onClick={() => setDefaultWindowStyle('half')}
+                className={`px-2.5 py-1 rounded font-semibold transition ${
+                  defaultWindowStyle === 'half'
+                    ? 'bg-sky-400 text-slate-950'
+                    : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                }`}
+              >
+                Half (Sill)
+              </button>
+              <button
+                type="button"
+                onClick={() => setDefaultWindowStyle('full')}
+                className={`px-2.5 py-1 rounded font-semibold transition ${
+                  defaultWindowStyle === 'full'
+                    ? 'bg-cyan-400 text-slate-950'
+                    : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                }`}
+              >
+                Full (To Floor)
+              </button>
+            </div>
+          )}
+
+          {/* Floating Wall Pen Height Bar — shown ONLY when Wall Pen tool is active */}
+          {activeTool === 'wall' && (() => {
+            const unit = getDisplayUnits(project);
+            const uSuffix = unitSuffix(unit);
+            const step = unit === 'feet' ? 0.5 : 0.1;
+            return (
+              <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 max-w-[94%] flex flex-wrap items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900/95 border border-slate-500/50 shadow-xl text-xs backdrop-blur">
+                <span className="text-slate-200 font-semibold">Wall Height:</span>
+                <button
+                  type="button"
+                  onClick={() => setDefaultWallHeightMode('default')}
+                  className={`px-2 py-1 rounded font-semibold transition ${
+                    defaultWallHeightMode === 'default'
+                      ? 'bg-amber-400 text-slate-950'
+                      : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                  }`}
+                >
+                  Default ({formatLength(2.85, unit, 2)})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDefaultWallHeightMode('custom')}
+                  className={`px-2 py-1 rounded font-semibold transition ${
+                    defaultWallHeightMode === 'custom'
+                      ? 'bg-amber-400 text-slate-950'
+                      : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                  }`}
+                >
+                  Custom
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDefaultWallHeightMode('to_roof')}
+                  className={`px-2 py-1 rounded font-semibold transition ${
+                    defaultWallHeightMode === 'to_roof'
+                      ? 'bg-teal-400 text-slate-950'
+                      : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                  }`}
+                >
+                  Fill to Roof
+                </button>
+                {defaultWallHeightMode === 'custom' && (
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="number"
+                      step={step}
+                      min={0.5}
+                      value={toDisplayValue(defaultWallHeightMeters, unit, 2)}
+                      onChange={(e) => {
+                        const m = Math.max(0.15, fromDisplayValue(Number(e.target.value) || 0.5, unit));
+                        setDefaultWallHeightMeters(Number(m.toFixed(4)));
+                      }}
+                      className="w-16 px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-white font-mono text-[11px]"
+                    />
+                    <span className="text-slate-400 text-[11px]">{uSuffix}</span>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* Floating Wall Opening Bar — shown ONLY when Wall Opening tool is active */}
+          {activeTool === 'wall_opening' && (() => {
+            const unit = getDisplayUnits(project);
+            const uSuffix = unitSuffix(unit);
+            const step = unit === 'feet' ? 0.5 : 0.1;
+            return (
+              <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 max-w-[95%] flex flex-wrap items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900/95 border border-orange-400/50 shadow-xl text-xs backdrop-blur">
+                <span className="text-orange-300 font-semibold">Lower Limit:</span>
+                <button
+                  type="button"
+                  onClick={() => setDefaultOpeningBottomMode('floor')}
+                  className={`px-2 py-1 rounded font-semibold transition ${
+                    defaultOpeningBottomMode === 'floor'
+                      ? 'bg-orange-400 text-slate-950'
+                      : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                  }`}
+                >
+                  Bottom (0)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDefaultOpeningBottomMode('custom')}
+                  className={`px-2 py-1 rounded font-semibold transition ${
+                    defaultOpeningBottomMode === 'custom'
+                      ? 'bg-orange-400 text-slate-950'
+                      : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                  }`}
+                >
+                  Custom
+                </button>
+                {defaultOpeningBottomMode === 'custom' && (
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="number"
+                      step={step}
+                      min={0}
+                      value={toDisplayValue(defaultOpeningBottomMeters, unit, 2)}
+                      onChange={(e) => {
+                        const m = Math.max(0, fromDisplayValue(Number(e.target.value) || 0, unit));
+                        setDefaultOpeningBottomMeters(Number(m.toFixed(4)));
+                      }}
+                      className="w-16 px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-white font-mono text-[11px]"
+                    />
+                    <span className="text-slate-400 text-[11px]">{uSuffix}</span>
+                  </div>
+                )}
+
+                <div className="w-px h-4 bg-slate-700 mx-0.5" />
+
+                <span className="text-orange-300 font-semibold">Higher Limit:</span>
+                <button
+                  type="button"
+                  onClick={() => setDefaultOpeningTopMode('custom')}
+                  className={`px-2 py-1 rounded font-semibold transition ${
+                    defaultOpeningTopMode === 'custom'
+                      ? 'bg-orange-400 text-slate-950'
+                      : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                  }`}
+                >
+                  Custom
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDefaultOpeningTopMode('wall_top')}
+                  className={`px-2 py-1 rounded font-semibold transition ${
+                    defaultOpeningTopMode === 'wall_top'
+                      ? 'bg-orange-400 text-slate-950'
+                      : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                  }`}
+                >
+                  Upper Limit of Wall
+                </button>
+                {defaultOpeningTopMode === 'custom' && (
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="number"
+                      step={step}
+                      min={0.1}
+                      value={toDisplayValue(defaultOpeningTopMeters, unit, 2)}
+                      onChange={(e) => {
+                        const m = Math.max(0.1, fromDisplayValue(Number(e.target.value) || 0.5, unit));
+                        setDefaultOpeningTopMeters(Number(m.toFixed(4)));
+                      }}
+                      className="w-16 px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-white font-mono text-[11px]"
+                    />
+                    <span className="text-slate-400 text-[11px]">{uSuffix}</span>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
+          {/* Floating Car Bar — shown ONLY when Car tool is active */}
+          {activeTool === 'car' && (() => {
+            const unit = getDisplayUnits(project);
+            const spec = VEHICLE_SPECS[defaultCarModel] || VEHICLE_SPECS.honda_grace_2015;
+            return (
+              <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 max-w-[95%] flex flex-wrap items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900/95 border border-sky-400/50 shadow-xl text-xs backdrop-blur">
+                <span className="text-sky-300 font-semibold whitespace-nowrap">Car:</span>
+                <select
+                  value={defaultCarModel}
+                  onChange={(e) => setDefaultCarModel(e.target.value as VehicleModelId)}
+                  className="px-2 py-1 rounded bg-slate-800 border border-slate-700 text-white font-semibold"
+                >
+                  <option value="honda_grace_2015">2015 Honda Grace</option>
+                </select>
+                <span className="text-[11px] font-mono text-slate-300 whitespace-nowrap">
+                  ({formatLength(spec.lengthM, unit, 1)} × {formatLength(spec.widthM, unit, 1)})
+                </span>
+                <div className="w-px h-4 bg-slate-700 mx-0.5" />
+                <span className="text-slate-400 whitespace-nowrap">Heading:</span>
+                {[
+                  { deg: 0, lbl: '0° →' },
+                  { deg: 90, lbl: '90° ↓' },
+                  { deg: 180, lbl: '180° ←' },
+                  { deg: 270, lbl: '270° ↑' },
+                ].map((d) => (
+                  <button
+                    key={d.deg}
+                    type="button"
+                    onClick={() => setDefaultCarRotationDeg(d.deg)}
+                    className={`px-2 py-1 rounded font-semibold transition ${
+                      defaultCarRotationDeg === d.deg
+                        ? 'bg-sky-400 text-slate-950'
+                        : 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                    }`}
+                  >
+                    {d.lbl}
+                  </button>
+                ))}
+                <div className="w-px h-4 bg-slate-700 mx-0.5" />
+                <span className="text-slate-400 whitespace-nowrap">Color:</span>
+                {CAR_COLOR_PRESETS.map((preset) => {
+                  const active = defaultCarColor.toLowerCase() === preset.hex.toLowerCase();
+                  return (
+                    <button
+                      key={preset.hex}
+                      type="button"
+                      title={preset.name}
+                      onClick={() => setDefaultCarColor(preset.hex)}
+                      className={`w-4 h-4 rounded-full border-2 transition ${
+                        active ? 'border-sky-400 scale-110' : 'border-slate-600'
+                      }`}
+                      style={{ backgroundColor: preset.hex }}
+                    />
+                  );
+                })}
+              </div>
+            );
+          })()}
+
+          {/* Floating Draw Stair Cut Area Bar */}
+          {drawingStairCutForId && (
+            <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 max-w-[94%] flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900/95 border border-rose-400/60 shadow-xl text-[11px] sm:text-xs backdrop-blur">
+              <Scissors className="w-3.5 h-3.5 text-rose-300 shrink-0" />
+              <span className="text-rose-100 font-medium">
+                Drag a rectangle over the staircase to mark the exact <strong className="text-white">Cut Opening &amp; Balcony Railing</strong> area.
+              </span>
+              <button
+                type="button"
+                onClick={() => setDrawingStairCutForId(null)}
+                className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px]"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+
           <CadCanvas
             project={project}
             activeTool={activeTool}
             selectedIds={selectedIds}
-            onSelectIds={setSelectedIds}
+            onSelectIds={(ids) => {
+              setSelectedIds(ids);
+              if (drawingStairCutForId && !ids.includes(drawingStairCutForId)) {
+                setDrawingStairCutForId(null);
+              }
+            }}
             onAddLine={handleAddLine}
             onUpdateLine={handleUpdateLine}
             onAddRect={handleAddRect}
             onUpdateRect={handleUpdateRect}
             onAddPole={handleAddPole}
+            onAddCar={handleAddCar}
+            onUpdateCar={handleUpdateCar}
             onAddRoofPoint={handleAddRoofPoint}
             onCompleteFloorZone={handleCompleteFloorZone}
             onAddDevice={handleAddDevice}
@@ -1472,7 +2108,28 @@ export function App() {
             defaultStairCutAbove={defaultStairCutAbove}
             defaultPoleShape={defaultPoleShape}
             defaultPoleSize={defaultPoleSize}
+            defaultPoleHeightMode={defaultPoleHeightMode}
+            defaultPoleHeightMeters={defaultPoleHeightMeters}
+            defaultCarModel={defaultCarModel}
+            defaultCarRotationDeg={defaultCarRotationDeg}
+            defaultCarColor={defaultCarColor}
             defaultRoofPointLevel={defaultRoofPointLevel}
+            defaultWallHeightMode={defaultWallHeightMode}
+            defaultWallHeightMeters={defaultWallHeightMeters}
+            defaultOpeningBottomMode={defaultOpeningBottomMode}
+            defaultOpeningBottomMeters={defaultOpeningBottomMeters}
+            defaultOpeningTopMode={defaultOpeningTopMode}
+            defaultOpeningTopMeters={defaultOpeningTopMeters}
+            defaultWindowStyle={defaultWindowStyle}
+            defaultRollerState={defaultRollerState}
+            defaultGateStyle={defaultGateStyle}
+            defaultGatePoleShape={defaultGatePoleShape}
+            defaultGatePoleSize={defaultGatePoleSize}
+            defaultGateOpenState={defaultGateOpenState}
+            drawingStairCutForId={drawingStairCutForId}
+            onFinishDrawStairCut={() => setDrawingStairCutForId(null)}
+            drawingStairTopSlabForId={drawingStairTopSlabForId}
+            onFinishDrawStairTopSlab={() => setDrawingStairTopSlabForId(null)}
           />
         </main>
 
@@ -1509,6 +2166,22 @@ export function App() {
             onMoveSelectedToLayer={handleMoveSelectedToLayer}
             onCopySelectedToLayer={handleCopySelectedToLayer}
             onUploadImage={handleUploadImage}
+            drawingStairCutForId={drawingStairCutForId}
+            onToggleDrawStairCut={(id) => {
+              setDrawingStairCutForId(id);
+              if (id) {
+                setDrawingStairTopSlabForId(null);
+                setActiveTool('select');
+              }
+            }}
+            drawingStairTopSlabForId={drawingStairTopSlabForId}
+            onToggleDrawStairTopSlab={(id) => {
+              setDrawingStairTopSlabForId(id);
+              if (id) {
+                setDrawingStairCutForId(null);
+                setActiveTool('select');
+              }
+            }}
           />
         </div>
 
@@ -1537,6 +2210,24 @@ export function App() {
                   onMoveSelectedToLayer={handleMoveSelectedToLayer}
                   onCopySelectedToLayer={handleCopySelectedToLayer}
                   onUploadImage={handleUploadImage}
+                  drawingStairCutForId={drawingStairCutForId}
+                  onToggleDrawStairCut={(id) => {
+                    setDrawingStairCutForId(id);
+                    if (id) {
+                      setDrawingStairTopSlabForId(null);
+                      setActiveTool('select');
+                      setMobileInspectorOpen(false);
+                    }
+                  }}
+                  drawingStairTopSlabForId={drawingStairTopSlabForId}
+                  onToggleDrawStairTopSlab={(id) => {
+                    setDrawingStairTopSlabForId(id);
+                    if (id) {
+                      setDrawingStairCutForId(null);
+                      setActiveTool('select');
+                      setMobileInspectorOpen(false);
+                    }
+                  }}
                 />
               </div>
             </div>
@@ -1626,6 +2317,7 @@ export function App() {
             </div>
 
             {(() => {
+              const unit = getDisplayUnits(project);
               const WALL_HEIGHT = 2.85;
               const pct = Math.max(10, Math.min(400, Number(pendingFloorZonePercent) || 100));
               const offset = WALL_HEIGHT * (1 - pct / 100);
@@ -1635,13 +2327,13 @@ export function App() {
                   Selected floor slab moves{' '}
                   <strong className="text-teal-300">
                     {offset > 0.01
-                      ? `UP +${offset.toFixed(2)}m`
+                      ? `UP ${formatSignedLength(offset, unit, 2)}`
                       : offset < -0.01
-                      ? `DOWN ${offset.toFixed(2)}m`
-                      : '0.00m (Flat)'}
+                      ? `DOWN ${formatLength(offset, unit, 2)}`
+                      : `${formatLength(0, unit, 2)} (Flat)`}
                   </strong>
-                  , walls inside build <strong className="text-white">{wallH.toFixed(2)}m</strong> tall,
-                  and ceiling alignment remains at {WALL_HEIGHT.toFixed(2)}m.
+                  , walls inside build <strong className="text-white">{formatLength(wallH, unit, 2)}</strong> tall,
+                  and ceiling alignment remains at {formatLength(WALL_HEIGHT, unit, 2)}.
                 </div>
               );
             })()}

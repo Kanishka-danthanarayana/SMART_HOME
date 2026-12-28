@@ -129,7 +129,6 @@ export function createAuraServer(options = {}) {
   const haAdapter = options.haAdapter || createHomeAssistantAdapter({ baseUrl: haBaseUrl, token: haToken });
 
   const loginLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, maxRequests: 10 });
-  const commandLimiter = createRateLimiter({ windowMs: 60 * 1000, maxRequests: 60 });
 
   const checkAdmin = (req) => isAuthorizedAdmin(req, adminToken, { allowInsecureDev });
 
@@ -581,11 +580,6 @@ export function createAuraServer(options = {}) {
             outcome: 'denied',
           });
           sendJson(res, 403, { error: 'Forbidden — no access to this home' });
-          return;
-        }
-
-        if (!commandLimiter(`cmd:${actor.userId}:${homeId}`)) {
-          sendJson(res, 429, { error: 'Command rate limit exceeded' });
           return;
         }
 

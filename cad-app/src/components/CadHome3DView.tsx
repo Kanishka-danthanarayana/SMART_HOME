@@ -62,6 +62,9 @@ import {
   createNaturalSkyDome,
   createSkyEnvironmentTexture,
 } from '../../../shared/realisticMaterials';
+import { addGateWithPoles3D, addRollerDoor3D } from '../../../shared/gateAndRollerBuilder';
+import { addCar3D } from '../../../shared/carBuilder';
+import { resolveRoofLayerHeights, UpperFloorCoverageInfo } from '../../../shared/roofGeometryBuilder';
 
 interface RuntimeDevice {
   id: string;
@@ -338,6 +341,7 @@ export const CadHome3DView: React.FC<CadHome3DViewProps> = ({
       glassMat,
       goldMat,
       fenceMat,
+      steelCurtainMat,
       roofMaterials,
     } = archMats;
 
@@ -437,7 +441,8 @@ export const CadHome3DView: React.FC<CadHome3DViewProps> = ({
         run.x2,
         run.y2,
         yBase,
-        wallTopY
+        wallTopY,
+        !!run.fillToRoof
       );
       const availH = Math.max(0.3, wallTopY - yBase);
       const baseDoorH = Math.min(yBase + 2.1, wallTopY - Math.min(0.25, availH * 0.16));
@@ -450,6 +455,62 @@ export const CadHome3DView: React.FC<CadHome3DViewProps> = ({
           h: Math.min(baseDoorH, minTopYInSpan(topProfile, ds, de) - 0.06),
         }))
         .filter((d) => d.h > yBase + 0.35);
+
+      const interiorHoles: Array<{ s: number; e: number; bottomY: number; topY: number }> = [];
+      const topNotches: Array<{ s: number; e: number; y: number }> = [];
+
+      const winSill = yBase + Math.min(0.9, availH * 0.32);
+      const winHead = Math.min(
+        wallTopY - Math.min(0.18, availH * 0.12),
+        yBase + Math.min(2.3, availH * 0.86)
+      );
+      run.windows.forEach(([ws, we]) => {
+        const s = Math.max(0.02, ws);
+        const e = Math.min(L - 0.02, we);
+        const clippedHead = Math.min(winHead, minTopYInSpan(topProfile, s, e) - 0.08);
+        if (e - s > 0.05 && clippedHead - winSill > 0.15) {
+          interiorHoles.push({ s, e, bottomY: winSill, topY: clippedHead });
+        }
+      });
+
+      (run.fullWindows || []).forEach(([ws, we]) => {
+        const h = Math.min(winHead, minTopYInSpan(topProfile, ws, we) - 0.06);
+        if (we - ws > 0.05 && h > yBase + 0.15) {
+          validDoors.push({ ds: ws, de: we, h });
+        }
+      });
+
+      const baseRollerH = Math.min(yBase + 2.4, wallTopY - Math.min(0.2, availH * 0.14));
+      (run.rollerDoors || []).forEach(([rs, re]) => {
+        const h = Math.min(baseRollerH, minTopYInSpan(topProfile, rs, re) - 0.06);
+        if (re - rs > 0.05 && h > yBase + 0.45) {
+          validDoors.push({ ds: rs, de: re, h });
+        }
+      });
+
+      (run.openings || []).forEach((op) => {
+        const localTopMax = minTopYInSpan(topProfile, op.s, op.e);
+        const reachesTop = op.topMode === 'wall_top' || yBase + op.topOffset >= localTopMax - 0.04;
+        const startsAtFloor = op.bottomMode === 'floor' || op.bottomOffset <= 0.04;
+
+        if (startsAtFloor && !reachesTop) {
+          const h = Math.min(yBase + op.topOffset, localTopMax - 0.04);
+          if (h > yBase + 0.08) validDoors.push({ ds: op.s, de: op.e, h });
+        } else if (!startsAtFloor && reachesTop) {
+          const ny = Math.max(yBase + 0.04, Math.min(yBase + op.bottomOffset, localTopMax - 0.05));
+          topNotches.push({ s: op.s, e: op.e, y: ny });
+        } else if (!startsAtFloor && !reachesTop) {
+          const s = Math.max(0.02, op.s);
+          const e = Math.min(L - 0.02, op.e);
+          const bY = yBase + op.bottomOffset;
+          const tY = Math.min(yBase + op.topOffset, minTopYInSpan(topProfile, s, e) - 0.04);
+          if (e - s > 0.05 && tY - bY > 0.06) {
+            interiorHoles.push({ s, e, bottomY: bY, topY: tY });
+          }
+        }
+      });
+
+      validDoors.sort((a, b) => a.ds - b.ds);
 
       const firstStartsAtZero = validDoors.length > 0 && validDoors[0].ds <= 0.02;
       let endsAtL = false;
@@ -480,30 +541,65 @@ export const CadHome3DView: React.FC<CadHome3DViewProps> = ({
         }
       });
 
+      const sampleTopAt = (pos: number): number => {
+        for (let i = 0; i < topProfile.length - 1; i++) {
+          const a = topProfile[i];
+          const b = topProfile[i + 1];
+          if (pos <= b.s + 1e-4 || i === topProfile.length - 2) {
+            const span = Math.max(1e-5, b.s - a.s);
+            const t = Math.max(0, Math.min(1, (pos - a.s) / span));
+            return a.y + (b.y - a.y) * t;
+          }
+        }
+        return topProfile[topProfile.length - 1]?.y ?? wallTopY;
+      };
+
+      topNotches.sort((a, b) => a.s - b.s);
+      let finalTopProfile = topProfile;
+      if (topNotches.length > 0) {
+        const built: Array<{ s: number; y: number }> = [];
+        let cursor = 0;
+        for (const nt of topNotches) {
+          const ns = Math.max(0, Math.min(L, nt.s));
+          const ne = Math.max(ns, Math.min(L, nt.e));
+          if (ne - ns < 0.04) continue;
+          if (ns > cursor + 0.01) {
+            if (built.length === 0) built.push({ s: cursor, y: sampleTopAt(cursor) });
+            for (const pt of topProfile) {
+              if (pt.s > cursor + 0.005 && pt.s < ns - 0.005) built.push(pt);
+            }
+          }
+          const leftH = sampleTopAt(ns);
+          if (ns > 0.01 && leftH > nt.y + 0.02) built.push({ s: ns, y: leftH });
+          built.push({ s: ns, y: nt.y });
+          built.push({ s: ne, y: nt.y });
+          const rightH = sampleTopAt(ne);
+          if (ne < L - 0.01 && rightH > nt.y + 0.02) built.push({ s: ne, y: rightH });
+          cursor = Math.max(cursor, ne);
+        }
+        if (cursor < L - 0.01) {
+          for (const pt of topProfile) {
+            if (pt.s > cursor + 0.005 && pt.s < L - 0.005) built.push(pt);
+          }
+          built.push({ s: L, y: sampleTopAt(L) });
+        }
+        if (built.length >= 2) finalTopProfile = built;
+      }
+
       if (!endsAtL) shape.lineTo(L, yBase);
-      for (let i = topProfile.length - 1; i >= 0; i--) {
-        shape.lineTo(topProfile[i].s, topProfile[i].y);
+      for (let i = finalTopProfile.length - 1; i >= 0; i--) {
+        shape.lineTo(finalTopProfile[i].s, finalTopProfile[i].y);
       }
       shape.closePath();
 
-      const winSill = yBase + Math.min(0.9, availH * 0.32);
-      const winHead = Math.min(
-        wallTopY - Math.min(0.18, availH * 0.12),
-        yBase + Math.min(2.3, availH * 0.86)
-      );
-      run.windows.forEach(([ws, we]) => {
-        const s = Math.max(0.02, ws);
-        const e = Math.min(L - 0.02, we);
-        const clippedHead = Math.min(winHead, minTopYInSpan(topProfile, s, e) - 0.08);
-        if (e - s > 0.05 && clippedHead - winSill > 0.15) {
-          const hole = new THREE.Path();
-          hole.moveTo(s, winSill);
-          hole.lineTo(e, winSill);
-          hole.lineTo(e, clippedHead);
-          hole.lineTo(s, clippedHead);
-          hole.closePath();
-          shape.holes.push(hole);
-        }
+      interiorHoles.forEach(({ s, e, bottomY, topY }) => {
+        const hole = new THREE.Path();
+        hole.moveTo(s, bottomY);
+        hole.lineTo(e, bottomY);
+        hole.lineTo(e, topY);
+        hole.lineTo(s, topY);
+        hole.closePath();
+        shape.holes.push(hole);
       });
 
       const thickness = 0.15;
@@ -517,21 +613,42 @@ export const CadHome3DView: React.FC<CadHome3DViewProps> = ({
       mesh.receiveShadow = true;
       parent.add(mesh);
 
-      if (topProfile.length === 2 && Math.abs(topProfile[0].y - topProfile[1].y) < 0.01) {
-        addSegmentBox(parent, run.x1, run.y1, run.x2, run.y2, 0.04, 0.16, topProfile[0].y, wallTrimMat, false);
+      const hasRoofOverWallSpan = (sx1: number, sz1: number, sx2: number, sz2: number, topY: number) => {
+        if (floorRoofTris.length === 0) return false;
+        const checks = [0.15, 0.5, 0.85];
+        return checks.some((f) => {
+          const cx = sx1 + (sx2 - sx1) * f;
+          const cz = sz1 + (sz2 - sz1) * f;
+          const ceil = getRoofCeilingAtXZ(floorRoofTris, cx, cz, yBase, topY + 0.25);
+          return ceil !== null && Math.abs(ceil - topY) < 0.25;
+        });
+      };
+
+      if (finalTopProfile.length === 2 && Math.abs(finalTopProfile[0].y - finalTopProfile[1].y) < 0.01 && topNotches.length === 0) {
+        if (!run.fillToRoof && !hasRoofOverWallSpan(run.x1, run.y1, run.x2, run.y2, finalTopProfile[0].y)) {
+          addSegmentBox(parent, run.x1, run.y1, run.x2, run.y2, 0.04, 0.16, finalTopProfile[0].y, wallTrimMat, false);
+        }
       } else {
         const ux = run.x2 - run.x1;
         const uz = run.y2 - run.y1;
-        for (let i = 0; i < topProfile.length - 1; i++) {
-          const a = topProfile[i];
-          const b = topProfile[i + 1];
+        for (let i = 0; i < finalTopProfile.length - 1; i++) {
+          const a = finalTopProfile[i];
+          const b = finalTopProfile[i + 1];
           if (b.s - a.s < 0.02) continue;
+          const midS = (a.s + b.s) / 2;
+          if (topNotches.some((nt) => midS >= nt.s && midS <= nt.e)) continue;
           const fA = a.s / L;
           const fB = b.s / L;
+          const sx1 = run.x1 + ux * fA;
+          const sz1 = run.y1 + uz * fA;
+          const sx2 = run.x1 + ux * fB;
+          const sz2 = run.y1 + uz * fB;
+          const midY = (a.y + b.y) / 2;
+          if (run.fillToRoof || hasRoofOverWallSpan(sx1, sz1, sx2, sz2, midY)) continue;
           addBeam3DWithMat(
             parent,
-            [run.x1 + ux * fA, a.y, run.y1 + uz * fA],
-            [run.x1 + ux * fB, b.y, run.y1 + uz * fB],
+            [sx1, a.y, sz1],
+            [sx2, b.y, sz2],
             0.16,
             0.04,
             wallTrimMat
@@ -641,14 +758,18 @@ export const CadHome3DView: React.FC<CadHome3DViewProps> = ({
       const hasGeom =
         blueprint.walls.some((w) => w.layerId === fl.id) ||
         blueprint.windows.some((w) => w.layerId === fl.id) ||
+        (blueprint.wallOpenings || []).some((o) => o.layerId === fl.id) ||
         blueprint.doors.some((d) => d.layerId === fl.id) ||
+        (blueprint.rollerDoors || []).some((d) => d.layerId === fl.id) ||
         blueprint.glassWalls.some((g) => g.layerId === fl.id) ||
         blueprint.balconyEdges.some((b) => b.layerId === fl.id) ||
         (blueprint.balconies || []).some((b) => b.layerId === fl.id) ||
         (blueprint.floorSlabs || []).some((s) => s.layerId === fl.id) ||
         blueprint.staircases.some((s) => s.layerId === fl.id) ||
         (blueprint.poles || []).some((p) => p.layerId === fl.id) ||
-        (blueprint.fences || []).some((f) => f.layerId === fl.id);
+        (blueprint.cars || []).some((c) => c.layerId === fl.id) ||
+        (blueprint.fences || []).some((f) => f.layerId === fl.id) ||
+        (blueprint.slidingGates || []).some((g) => g.layerId === fl.id);
       const hasRoofs = roofLayers.some(
         (rl) =>
           rl.parentFloorId === fl.id &&
@@ -656,6 +777,17 @@ export const CadHome3DView: React.FC<CadHome3DViewProps> = ({
             (blueprint.roof.slopes || []).some((r) => r.layerId === rl.id))
       );
       return hasGeom || hasRoofs;
+    });
+    const upperFloorCoverage: UpperFloorCoverageInfo[] = floorLayers.map((fl, idx) => {
+      const wallsLen = blueprint.walls
+        .filter((w) => w.layerId === fl.id && w.wallHeightMode !== 'custom')
+        .reduce((acc, w) => acc + Math.hypot(w.x2 - w.x1, w.y2 - w.y1), 0);
+      const balconyLen = blueprint.balconyEdges
+        .filter((b) => b.layerId === fl.id)
+        .reduce((acc, b) => acc + Math.hypot(b.x2 - b.x1, b.y2 - b.y1), 0);
+      const zones = floorSplitZonesList[idx] || [];
+      const slabs = zones.flatMap((z) => [...z.interior, ...z.outdoor]);
+      return { wallsLen, balconyLen, slabs };
     });
     const topFloorIdx = Math.max(0, floorHasContent.lastIndexOf(true));
 
@@ -680,23 +812,26 @@ export const CadHome3DView: React.FC<CadHome3DViewProps> = ({
       const siblingCount = roofLayers.filter(
         (x) => (floorIdToIndex.get(x.parentFloorId || '') ?? topFloorIdx) === parentIdx
       ).length;
-      const hasUpperFloorAbove = floorHasContent.slice(parentIdx + 1).some(Boolean);
-
-      let lowY = 2.65;
-      let highY = 3.25;
-      if (hasUpperFloorAbove && order === 1) {
-        lowY = 2.35;
-        highY = 2.95;
-      } else if (order === 1) {
-        lowY = 2.65;
-        highY = siblingCount === 1 ? 4.85 : 3.25;
-      } else if (order === 2) {
-        lowY = 3.15;
-        highY = 4.05;
-      } else {
-        lowY = 3.55 + (order - 3) * 0.6;
-        highY = 5.65 + (order - 3) * 0.9;
-      }
+      const roofBoxes = [
+        ...edges.map((e) => ({
+          minX: Math.min(e.x1, e.x2),
+          maxX: Math.max(e.x1, e.x2),
+          minY: Math.min(e.y1, e.y2),
+          maxY: Math.max(e.y1, e.y2),
+        })),
+        ...slopeRects.map((sr) => ({
+          minX: sr.x,
+          maxX: sr.x + sr.w,
+          minY: sr.y,
+          maxY: sr.y + sr.h,
+        })),
+      ];
+      const { lowY, highY } = resolveRoofLayerHeights(
+        rl,
+        siblingCount,
+        roofBoxes,
+        upperFloorCoverage.slice(parentIdx + 1)
+      );
 
       const item: PreparedRoofLayer = {
         parentIdx,
@@ -759,6 +894,8 @@ export const CadHome3DView: React.FC<CadHome3DViewProps> = ({
       });
     });
 
+    const floorSlabMats: THREE.Material[] = [];
+
     floorLayers.forEach((layer, floorIndex) => {
       const group = new THREE.Group();
       group.position.set(0, floorIndex * STORY_HEIGHT, 0);
@@ -774,21 +911,36 @@ export const CadHome3DView: React.FC<CadHome3DViewProps> = ({
 
       const layerWalls = blueprint.walls.filter((w) => w.layerId === layer.id);
       const layerWindows = blueprint.windows.filter((w) => w.layerId === layer.id);
+      const layerOpenings = (blueprint.wallOpenings || []).filter((o) => o.layerId === layer.id);
       const layerDoors = blueprint.doors.filter((d) => d.layerId === layer.id);
+      const layerRollerDoors = (blueprint.rollerDoors || []).filter((d) => d.layerId === layer.id);
       const layerGlass = blueprint.glassWalls.filter((g) => g.layerId === layer.id);
+      const layerGates = (blueprint.slidingGates || []).filter((g) => g.layerId === layer.id);
 
+      const layerFullWindows = layerWindows.filter((w) => w.windowStyle === 'full');
       const solidWallParts = layerWalls.flatMap((w) =>
-        splitWallByOpenings(w, [...layerDoors, ...layerGlass])
+        splitWallByOpenings(w, [...layerDoors, ...layerRollerDoors, ...layerGlass, ...layerOpenings, ...layerFullWindows, ...layerGates])
       );
       const floorBlockers: LightSeg2D[] = [
         ...solidWallParts.map((s) => ({ ...s, transmission: 0 })),
         ...layerDoors.map((d) => ({ x1: d.x1, y1: d.y1, x2: d.x2, y2: d.y2, transmission: 0.06 })),
+        ...layerRollerDoors.map((d) => ({
+          x1: d.x1,
+          y1: d.y1,
+          x2: d.x2,
+          y2: d.y2,
+          transmission: d.rollerState === 'closed' ? 0.04 : d.rollerState === 'open' ? 0.7 : 0.35,
+        })),
         ...layerGlass.map((g) => ({ x1: g.x1, y1: g.y1, x2: g.x2, y2: g.y2, transmission: 0.42 })),
+        ...layerFullWindows.map((w) => ({ x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2, transmission: 0.42 })),
+        ...layerOpenings.map((o) => ({ x1: o.x1, y1: o.y1, x2: o.x2, y2: o.y2, transmission: 0.85 })),
+        ...layerGates.map((g) => ({ x1: g.x1, y1: g.y1, x2: g.x2, y2: g.y2, transmission: 0.75 })),
       ];
       const lmHandle = createFloorLightmap(THREE, bounds, floorBlockers, 96);
       floorLightmapsRef.current.push(lmHandle);
 
       const lFloorMat = patchMaterialWithFloorLightmap(floorMat.clone(), lmHandle.texture, lmHandle.boundsVec4, 0);
+      floorSlabMats[floorIndex] = lFloorMat;
       const lBalconyMat = patchMaterialWithFloorLightmap(balconyMat.clone(), lmHandle.texture, lmHandle.boundsVec4, 0);
       const lWoodMat = patchMaterialWithFloorLightmap(woodMat.clone(), lmHandle.texture, lmHandle.boundsVec4, 0);
       const lWallMat = patchMaterialWithFloorLightmap(wallMat.clone(), lmHandle.texture, lmHandle.boundsVec4, 0.09);
@@ -823,7 +975,16 @@ export const CadHome3DView: React.FC<CadHome3DViewProps> = ({
         });
       });
 
-      const rawRuns = buildContinuousWallRuns(layerWalls, layerWindows, layerDoors, layerGlass, 0.15);
+      const rawRuns = buildContinuousWallRuns(
+        layerWalls,
+        layerWindows,
+        layerDoors,
+        layerGlass,
+        0.15,
+        layerOpenings,
+        layerRollerDoors,
+        layerGates
+      );
       splitWallRunsByFloorZones(rawRuns, layerFloorZones, footprintSlabs, WALL_HEIGHT).forEach((seg) => {
         addContinuousWallMesh(group, seg.run, seg.yBase, seg.wallTopY, lWallMat, floorRoofTris);
       });
@@ -845,7 +1006,8 @@ export const CadHome3DView: React.FC<CadHome3DViewProps> = ({
           wLen
         );
         const availH = Math.max(0.3, WALL_HEIGHT - yBase);
-        const winSill = yBase + Math.min(0.9, availH * 0.32);
+        const isFullWindow = win.windowStyle === 'full';
+        const winSill = isFullWindow ? yBase : yBase + Math.min(0.9, availH * 0.32);
         const winHead = Math.min(
           roofCap - 0.08,
           WALL_HEIGHT - Math.min(0.18, availH * 0.12),
@@ -854,7 +1016,7 @@ export const CadHome3DView: React.FC<CadHome3DViewProps> = ({
         if (winHead - winSill > 0.15) {
           const winH = winHead - winSill;
           addSegmentBox(group, win.x1, win.y1, win.x2, win.y2, winH, 0.06, winSill + winH / 2, glassMat, false);
-          addSegmentBox(group, win.x1, win.y1, win.x2, win.y2, 0.04, 0.17, winSill + 0.01, goldMat, false);
+          addSegmentBox(group, win.x1, win.y1, win.x2, win.y2, 0.04, 0.17, winSill + (isFullWindow ? 0.02 : 0.01), goldMat, false);
           addSegmentBox(group, win.x1, win.y1, win.x2, win.y2, 0.04, 0.17, winHead - 0.01, goldMat, false);
         }
       });
@@ -905,6 +1067,53 @@ export const CadHome3DView: React.FC<CadHome3DViewProps> = ({
           pivot.add(handle);
           group.add(pivot);
         }
+      });
+
+      const gateRollerMats = {
+        wallMat: lWallMat,
+        wallTrimMat,
+        goldMat,
+        fenceMat,
+        woodMat: lWoodMat,
+        steelCurtainMat,
+      };
+
+      layerRollerDoors.forEach((rd) => {
+        const yBase = getMinFloorOffsetForSegment(
+          layerFloorZones,
+          footprintSlabs,
+          rd.x1,
+          rd.y1,
+          rd.x2,
+          rd.y2,
+          WALL_HEIGHT
+        );
+        const rLen = Math.hypot(rd.x2 - rd.x1, rd.y2 - rd.y1);
+        const roofCap = minTopYInSpan(
+          computeWallTopProfile(floorRoofTris, rd.x1, rd.y1, rd.x2, rd.y2, yBase, WALL_HEIGHT),
+          0,
+          rLen
+        );
+        const availH = Math.max(0.35, WALL_HEIGHT - yBase);
+        const doorH = Math.max(
+          0.55,
+          Math.min(2.4, availH - Math.min(0.2, availH * 0.14), roofCap - 0.06 - yBase)
+        );
+        addRollerDoor3D(
+          THREE,
+          group,
+          {
+            x1: rd.x1,
+            y1: rd.y1,
+            x2: rd.x2,
+            y2: rd.y2,
+            yBase,
+            doorH,
+            rollerState: rd.rollerState,
+            swingDir: rd.swingDir,
+          },
+          gateRollerMats
+        );
       });
 
       blueprint.glassWalls
@@ -992,6 +1201,7 @@ export const CadHome3DView: React.FC<CadHome3DViewProps> = ({
 
       (blueprint.fences || [])
         .filter((f) => f.layerId === layer.id)
+        .flatMap((fe) => splitWallByOpenings(fe, layerGates))
         .forEach((fe) => {
           const yBase = getMinFloorOffsetForSegment(
             layerFloorZones,
@@ -1016,14 +1226,68 @@ export const CadHome3DView: React.FC<CadHome3DViewProps> = ({
           }
         });
 
+      layerGates.forEach((gt) => {
+        const yBase = getMinFloorOffsetForSegment(
+          layerFloorZones,
+          footprintSlabs,
+          gt.x1,
+          gt.y1,
+          gt.x2,
+          gt.y2,
+          WALL_HEIGHT
+        );
+        addGateWithPoles3D(
+          THREE,
+          group,
+          {
+            x1: gt.x1,
+            y1: gt.y1,
+            x2: gt.x2,
+            y2: gt.y2,
+            yBase,
+            gateStyle: gt.gateStyle,
+            gatePoleShape: gt.gatePoleShape,
+            gatePoleSize: gt.gatePoleSize,
+            gateOpenState: gt.gateOpenState,
+            hingeSide: gt.hingeSide,
+            swingDir: gt.swingDir,
+          },
+          gateRollerMats
+        );
+      });
+
       (blueprint.poles || [])
         .filter((p) => p.layerId === layer.id)
         .forEach((pole) => {
           const yBase = getFloorOffsetAtPoint(layerFloorZones, pole.x, pole.y, WALL_HEIGHT);
-          const roofCeiling = getRoofCeilingAtXZ(floorRoofTris, pole.x, pole.y, yBase, WALL_HEIGHT);
-          const poleTopY = roofCeiling !== null ? Math.min(WALL_HEIGHT, roofCeiling - 0.025) : WALL_HEIGHT;
-          const poleH = Math.max(0.25, poleTopY - yBase);
           const size = pole.size ?? 0.25;
+          const reachRoof = pole.poleHeightMode === 'to_roof';
+          const isCustomPoleH = pole.poleHeightMode === 'custom' && pole.poleHeightMeters != null;
+          const customTopY = isCustomPoleH
+            ? yBase + Math.max(0.15, Number(pole.poleHeightMeters))
+            : WALL_HEIGHT;
+          const maxCeilQuery = reachRoof ? 30 : isCustomPoleH ? customTopY + 0.5 : WALL_HEIGHT;
+          const sampleCeil = (px: number, py: number) =>
+            getRoofCeilingAtXZ(floorRoofTris, px, py, yBase, maxCeilQuery);
+          const rOff = Math.min(size * 0.42, 0.25);
+          const samples = reachRoof
+            ? [
+                sampleCeil(pole.x, pole.y),
+                sampleCeil(pole.x - rOff, pole.y - rOff),
+                sampleCeil(pole.x + rOff, pole.y - rOff),
+                sampleCeil(pole.x - rOff, pole.y + rOff),
+                sampleCeil(pole.x + rOff, pole.y + rOff),
+              ].filter((v): v is number => v !== null)
+            : [sampleCeil(pole.x, pole.y)].filter((v): v is number => v !== null);
+          const roofCeiling = samples.length > 0 ? Math.min(...samples) : null;
+          const baseTargetY = isCustomPoleH ? customTopY : WALL_HEIGHT;
+          const poleTopY =
+            roofCeiling !== null
+              ? reachRoof
+                ? Math.max(yBase + 0.25, roofCeiling - 0.055)
+                : Math.min(baseTargetY, Math.max(yBase + 0.15, roofCeiling - 0.055))
+              : baseTargetY;
+          const poleH = Math.max(0.25, poleTopY - yBase);
           const mesh =
             pole.shape === 'round'
               ? new THREE.Mesh(new THREE.CylinderGeometry(size / 2, size / 2, poleH, 20), goldMat)
@@ -1031,6 +1295,20 @@ export const CadHome3DView: React.FC<CadHome3DViewProps> = ({
           mesh.position.set(pole.x, yBase + poleH / 2, pole.y);
           mesh.castShadow = true;
           group.add(mesh);
+        });
+
+      (blueprint.cars || [])
+        .filter((c) => c.layerId === layer.id)
+        .forEach((car) => {
+          const yBase = getFloorOffsetAtPoint(layerFloorZones, car.x, car.y, WALL_HEIGHT);
+          addCar3D(THREE, group, {
+            x: car.x,
+            y: car.y,
+            yBase,
+            rotationDeg: car.rotationDeg ?? 0,
+            model: car.model,
+            color: car.color,
+          });
         });
     });
 
@@ -1051,6 +1329,31 @@ export const CadHome3DView: React.FC<CadHome3DViewProps> = ({
     stairPlans.balustrades.forEach((b) => {
       const parent = floorGroupsRef.current[b.floorIndex];
       if (parent) renderStairFlights(parent, b.rect, true, true);
+    });
+    stairPlans.topSlabs.forEach((ts) => {
+      let parent = floorGroupsRef.current[ts.floorIndex];
+      let mat = floorSlabMats[ts.floorIndex] ?? floorMat;
+      let slabTopY = ts.topY;
+      if (!parent && ts.floorIndex > 0 && floorGroupsRef.current[ts.floorIndex - 1]) {
+        parent = floorGroupsRef.current[ts.floorIndex - 1];
+        mat = floorSlabMats[ts.floorIndex - 1] ?? floorMat;
+        slabTopY = ts.topY + STORY_HEIGHT;
+      }
+      if (!parent) return;
+      addSlab(
+        parent,
+        {
+          outline: [
+            { x: ts.x, y: ts.y },
+            { x: ts.x + ts.w, y: ts.y },
+            { x: ts.x + ts.w, y: ts.y + ts.h },
+            { x: ts.x, y: ts.y + ts.h },
+          ],
+        },
+        mat,
+        0.14,
+        slabTopY
+      );
     });
 
     preparedRoofs.forEach((item) => {

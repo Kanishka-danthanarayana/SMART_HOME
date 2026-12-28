@@ -87,6 +87,9 @@ export interface CadLayer {
   elevationMeters: number;
   parentFloorId?: string;
   roofOrder?: number;
+  roofHeightMode?: 'auto' | 'custom';
+  roofLowMeters?: number;
+  roofHighMeters?: number;
   stackNote?: string;
 }
 
@@ -100,6 +103,18 @@ export interface CadLineSegment {
   y2: number;
   hingeSide?: 'start' | 'end';
   swingDir?: number;
+  windowStyle?: 'half' | 'full';
+  rollerState?: 'closed' | 'half' | 'open';
+  gateStyle?: 'sliding' | 'swing';
+  gatePoleShape?: 'square' | 'round';
+  gatePoleSize?: number;
+  gateOpenState?: 'closed' | 'half' | 'open';
+  wallHeightMode?: 'default' | 'custom' | 'to_roof';
+  wallHeightMeters?: number;
+  openingBottomMode?: 'floor' | 'custom';
+  openingBottomMeters?: number;
+  openingTopMode?: 'wall_top' | 'custom';
+  openingTopMeters?: number;
 }
 
 export interface CadBalconyRect {
@@ -134,6 +149,8 @@ export interface CadStaircase {
   direction: 'up_north' | 'up_south' | 'up_east' | 'up_west';
   floorConnection?: 'going_up' | 'going_down';
   cutOpeningAbove: boolean;
+  cutRect?: { x: number; y: number; w: number; h: number };
+  topSlab?: { enabled: boolean; heightMeters: number; rect?: { x: number; y: number; w: number; h: number } };
   floorPin?: { x: number; y: number };
   stairLink?: string;
 }
@@ -146,6 +163,8 @@ export interface CadPole {
   size?: number;
   radius?: number;
   shape?: 'round' | 'square';
+  poleHeightMode?: 'default' | 'custom' | 'to_roof';
+  poleHeightMeters?: number;
   label?: string;
 }
 
@@ -155,6 +174,17 @@ export interface CadRoofHeightPoint {
   x: number;
   y: number;
   level: number;
+  label?: string;
+}
+
+export interface CadVehicle {
+  id: string;
+  layerId: string;
+  model: 'honda_grace_2015';
+  x: number;
+  y: number;
+  rotationDeg: number;
+  color?: string;
   label?: string;
 }
 
@@ -188,15 +218,19 @@ export interface CadBlueprint {
   layers: CadLayer[];
   walls: CadLineSegment[];
   windows: CadLineSegment[];
+  wallOpenings?: CadLineSegment[];
   doors: CadLineSegment[];
+  rollerDoors?: CadLineSegment[];
   glassWalls: CadLineSegment[];
   fences: CadLineSegment[];
+  slidingGates?: CadLineSegment[];
   balconyEdges: CadLineSegment[];
   floorSlabs?: CadLineSegment[];
   floorCuts?: CadLineSegment[];
   floorZones?: CadFloorZone[];
   balconies?: CadBalconyRect[];
   poles?: CadPole[];
+  cars?: CadVehicle[];
   staircases: CadStaircase[];
   roof: {
     heightRule?: string;

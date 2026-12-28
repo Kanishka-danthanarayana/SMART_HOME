@@ -1,4 +1,5 @@
-import { FloorZoneElement, LineElement, PoleElement, RectElement, RoofPointElement } from '../types';
+import { FloorZoneElement, LineElement, PoleElement, RectElement, RoofPointElement, VehicleElement } from '../types';
+import { buildRoofLoopTriangles } from '../../../shared/roofGeometryBuilder';
 
 export interface CadBlueprintExport {
   schema: string;
@@ -12,18 +13,25 @@ export interface CadBlueprintExport {
     elevationMeters: number;
     parentFloorId?: string;
     roofOrder?: number;
+    roofHeightMode?: 'auto' | 'custom';
+    roofLowMeters?: number;
+    roofHighMeters?: number;
   }>;
   walls: LineElement[];
   windows: LineElement[];
+  wallOpenings?: LineElement[];
   doors: LineElement[];
+  rollerDoors?: LineElement[];
   glassWalls: LineElement[];
   fences: LineElement[];
+  slidingGates?: LineElement[];
   balconyEdges: LineElement[];
   floorSlabs?: LineElement[];
   floorCuts?: LineElement[];
   floorZones?: FloorZoneElement[];
   balconies?: RectElement[];
   poles?: PoleElement[];
+  cars?: VehicleElement[];
   staircases: RectElement[];
   roof: {
     heightRule?: string;
@@ -199,6 +207,15 @@ export function mergeCollinearSegments<T extends { x1: number; y1: number; x2: n
   return segs;
 }
 
+export interface WallOpeningSpan {
+  s: number;
+  e: number;
+  bottomMode: 'floor' | 'custom';
+  bottomOffset: number;
+  topMode: 'wall_top' | 'custom';
+  topOffset: number;
+}
+
 export interface ContinuousWallRun {
   x1: number;
   y1: number;
@@ -206,7 +223,12 @@ export interface ContinuousWallRun {
   y2: number;
   length: number;
   windows: Array<[number, number]>;
+  fullWindows?: Array<[number, number]>;
   doors: Array<[number, number]>;
+  rollerDoors?: Array<[number, number]>;
+  openings?: WallOpeningSpan[];
+  customHeightMeters?: number;
+  fillToRoof?: boolean;
 }
 
 function mergeIntervals(intervals: Array<[number, number]>): Array<[number, number]> {
@@ -227,22 +249,27 @@ export function buildContinuousWallRuns(
   windows: LineElement[],
   doors: LineElement[],
   glassWalls: LineElement[],
-  wallThickness = 0.15
+  wallThickness = 0.15,
+  wallOpenings: LineElement[] = [],
+  rollerDoors: LineElement[] = [],
+  slidingGates: LineElement[] = []
 ): ContinuousWallRun[] {
-  const combined = [
-    ...walls.map((s) => ({ ...s })),
-    ...windows.map((s) => ({ ...s })),
-    ...doors.map((s) => ({ ...s })),
-  ];
-  const splitPieces = combined.flatMap((w) => splitWallByOpenings(w, glassWalls));
-  const merged = mergeCollinearSegments(splitPieces);
+  const fullOpenings = wallOpenings.filter(
+    (o) => o.openingBottomMode === 'floor' && o.openingTopMode === 'wall_top'
+  );
+  const partialOpenings = wallOpenings.filter(
+    (o) => !(o.openingBottomMode === 'floor' && o.openingTopMode === 'wall_top')
+  );
   const halfT = wallThickness * 0.5;
 
   const allBarriers = mergeCollinearSegments([
     ...walls.map((w) => ({ x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2 })),
     ...windows.map((w) => ({ x1: w.x1, y1: w.y1, x2: w.x2, y2: w.y2 })),
+    ...wallOpenings.map((o) => ({ x1: o.x1, y1: o.y1, x2: o.x2, y2: o.y2 })),
     ...doors.map((d) => ({ x1: d.x1, y1: d.y1, x2: d.x2, y2: d.y2 })),
+    ...rollerDoors.map((d) => ({ x1: d.x1, y1: d.y1, x2: d.x2, y2: d.y2 })),
     ...glassWalls.map((g) => ({ x1: g.x1, y1: g.y1, x2: g.x2, y2: g.y2 })),
+    ...slidingGates.map((g) => ({ x1: g.x1, y1: g.y1, x2: g.x2, y2: g.y2 })),
   ]);
 
   const trimEndpoint = (
@@ -252,7 +279,14 @@ export function buildContinuousWallRuns(
     uy: number,
     sign: 1 | -1
   ): { x: number; y: number } => {
-    const nearFeature = [...glassWalls, ...windows, ...doors].some((o) => {
+    const nearFeature = [
+      ...glassWalls,
+      ...windows,
+      ...doors,
+      ...rollerDoors,
+      ...wallOpenings,
+      ...slidingGates,
+    ].some((o) => {
       const odx = o.x2 - o.x1;
       const ody = o.y2 - o.y1;
       const olen = Math.hypot(odx, ody);
@@ -311,30 +345,140 @@ export function buildContinuousWallRuns(
     return mergeIntervals(hits);
   };
 
-  const runs: ContinuousWallRun[] = [];
-  for (const s of merged) {
-    const dx = s.x2 - s.x1;
-    const dy = s.y2 - s.y1;
-    const len = Math.hypot(dx, dy);
-    if (len < 0.06) continue;
-    const ux = dx / len;
-    const uy = dy / len;
+  const projectOpenings = (
+    x1: number,
+    y1: number,
+    ux: number,
+    uy: number,
+    len: number,
+    candidates: LineElement[]
+  ): WallOpeningSpan[] => {
+    const spans: WallOpeningSpan[] = [];
+    for (const c of candidates) {
+      const cdx = c.x2 - c.x1;
+      const cdy = c.y2 - c.y1;
+      const clen = Math.hypot(cdx, cdy);
+      if (clen < 0.05) continue;
+      if (Math.abs((cdx / clen) * ux + (cdy / clen) * uy) < 0.96) continue;
+      const perp1 = Math.abs((c.x1 - x1) * uy - (c.y1 - y1) * ux);
+      const perp2 = Math.abs((c.x2 - x1) * uy - (c.y2 - y1) * ux);
+      if (perp1 > 0.12 || perp2 > 0.12) continue;
+      const t1 = (c.x1 - x1) * ux + (c.y1 - y1) * uy;
+      const t2 = (c.x2 - x1) * ux + (c.y2 - y1) * uy;
+      const s = Math.max(0, Math.min(t1, t2));
+      const e = Math.min(len, Math.max(t1, t2));
+      if (e - s > 0.05) {
+        const bottomMode = c.openingBottomMode ?? 'custom';
+        const topMode = c.openingTopMode ?? 'custom';
+        const bottomOffset = bottomMode === 'floor' ? 0 : Math.max(0, c.openingBottomMeters ?? 0.9144);
+        const topOffset = Math.max(bottomOffset + 0.1, c.openingTopMeters ?? 2.1336);
+        spans.push({ s, e, bottomMode, bottomOffset, topMode, topOffset });
+      }
+    }
+    return spans.sort((a, b) => a.s - b.s);
+  };
 
-    const p1 = trimEndpoint(s.x1, s.y1, ux, uy, 1);
-    const p2 = trimEndpoint(s.x2, s.y2, ux, uy, -1);
-    const finalLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-    if (finalLen < 0.05) continue;
+  const featureOverlapsWall = (feat: LineElement, wall: LineElement): boolean => {
+    const wdx = wall.x2 - wall.x1;
+    const wdy = wall.y2 - wall.y1;
+    const wlen = Math.hypot(wdx, wdy);
+    const fdx = feat.x2 - feat.x1;
+    const fdy = feat.y2 - feat.y1;
+    const flen = Math.hypot(fdx, fdy);
+    if (wlen < 0.05 || flen < 0.05) return false;
+    const ux = wdx / wlen;
+    const uy = wdy / wlen;
+    if (Math.abs((fdx / flen) * ux + (fdy / flen) * uy) < 0.96) return false;
+    const perp1 = Math.abs((feat.x1 - wall.x1) * uy - (feat.y1 - wall.y1) * ux);
+    const perp2 = Math.abs((feat.x2 - wall.x1) * uy - (feat.y2 - wall.y1) * ux);
+    if (perp1 > 0.12 || perp2 > 0.12) return false;
+    const t1 = (feat.x1 - wall.x1) * ux + (feat.y1 - wall.y1) * uy;
+    const t2 = (feat.x2 - wall.x1) * ux + (feat.y2 - wall.y1) * uy;
+    return Math.min(wlen, Math.max(t1, t2)) - Math.max(0, Math.min(t1, t2)) > 0.05;
+  };
 
-    runs.push({
-      x1: p1.x,
-      y1: p1.y,
-      x2: p2.x,
-      y2: p2.y,
-      length: finalLen,
-      windows: projectCollinear(p1.x, p1.y, ux, uy, finalLen, windows),
-      doors: projectCollinear(p1.x, p1.y, ux, uy, finalLen, doors),
-    });
+  // Group collinear walls by height setting so custom-height and fill-to-roof walls stay independent
+  const wallsByKey = new Map<
+    string,
+    { customHeightMeters?: number; fillToRoof?: boolean; walls: LineElement[] }
+  >();
+  walls.forEach((w) => {
+    if (w.wallHeightMode === 'to_roof') {
+      const entry = wallsByKey.get('to_roof') || { fillToRoof: true, walls: [] };
+      entry.walls.push(w);
+      wallsByKey.set('to_roof', entry);
+    } else {
+      const isCustom = w.wallHeightMode === 'custom' && w.wallHeightMeters != null;
+      const hVal = isCustom ? Math.max(0.15, Number(w.wallHeightMeters)) : undefined;
+      const key = hVal != null ? `c:${hVal.toFixed(3)}` : 'default';
+      const entry = wallsByKey.get(key) || { customHeightMeters: hVal, walls: [] };
+      entry.walls.push(w);
+      wallsByKey.set(key, entry);
+    }
+  });
+  if (!wallsByKey.has('default')) {
+    wallsByKey.set('default', { customHeightMeters: undefined, walls: [] });
   }
+
+  const customGroups = Array.from(wallsByKey.entries()).filter(([k]) => k !== 'default');
+  const assignToKey = (feat: LineElement): string => {
+    for (const [k, g] of customGroups) {
+      if (g.walls.some((w) => featureOverlapsWall(feat, w))) return k;
+    }
+    return 'default';
+  };
+
+  const runs: ContinuousWallRun[] = [];
+  wallsByKey.forEach((group, key) => {
+    const gWindows = windows.filter((f) => assignToKey(f) === key);
+    const gDoors = doors.filter((f) => assignToKey(f) === key);
+    const gRollerDoors = rollerDoors.filter((f) => assignToKey(f) === key);
+    const gPartialOpenings = partialOpenings.filter((f) => assignToKey(f) === key);
+    const combined = [
+      ...group.walls.map((s) => ({ ...s })),
+      ...gWindows.map((s) => ({ ...s })),
+      ...gDoors.map((s) => ({ ...s })),
+      ...gRollerDoors.map((s) => ({ ...s })),
+      ...gPartialOpenings.map((s) => ({ ...s })),
+    ];
+    if (combined.length === 0) return;
+
+    const splitPieces = combined.flatMap((w) =>
+      splitWallByOpenings(w, [...glassWalls, ...fullOpenings, ...slidingGates])
+    );
+    const merged = mergeCollinearSegments(splitPieces);
+
+    for (const s of merged) {
+      const dx = s.x2 - s.x1;
+      const dy = s.y2 - s.y1;
+      const len = Math.hypot(dx, dy);
+      if (len < 0.06) continue;
+      const ux = dx / len;
+      const uy = dy / len;
+
+      const p1 = trimEndpoint(s.x1, s.y1, ux, uy, 1);
+      const p2 = trimEndpoint(s.x2, s.y2, ux, uy, -1);
+      const finalLen = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      if (finalLen < 0.05) continue;
+
+      const gHalfWins = gWindows.filter((w) => w.windowStyle !== 'full');
+      const gFullWins = gWindows.filter((w) => w.windowStyle === 'full');
+      runs.push({
+        x1: p1.x,
+        y1: p1.y,
+        x2: p2.x,
+        y2: p2.y,
+        length: finalLen,
+        windows: projectCollinear(p1.x, p1.y, ux, uy, finalLen, gHalfWins),
+        fullWindows: projectCollinear(p1.x, p1.y, ux, uy, finalLen, gFullWins),
+        doors: projectCollinear(p1.x, p1.y, ux, uy, finalLen, gDoors),
+        rollerDoors: projectCollinear(p1.x, p1.y, ux, uy, finalLen, gRollerDoors),
+        openings: projectOpenings(p1.x, p1.y, ux, uy, finalLen, gPartialOpenings),
+        ...(group.customHeightMeters != null ? { customHeightMeters: group.customHeightMeters } : {}),
+        ...(group.fillToRoof ? { fillToRoof: true } : {}),
+      });
+    }
+  });
   return runs;
 }
 
@@ -657,6 +801,15 @@ export interface ResolvedStairBalustrade {
   rect: RectElement;
 }
 
+export interface ResolvedStairTopSlab {
+  floorIndex: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  topY: number;
+}
+
 export function resolveStaircasePlans(
   blueprint: CadBlueprintExport,
   storyHeight = 3.0
@@ -664,7 +817,25 @@ export function resolveStaircasePlans(
   flights: ResolvedStairFlight[];
   landings: ResolvedStairLanding[];
   balustrades: ResolvedStairBalustrade[];
+  topSlabs: ResolvedStairTopSlab[];
 } {
+  const applyCutRectToStair = (
+    st: RectElement,
+    dir?: RectElement['direction']
+  ): RectElement => {
+    const baseDir = dir || st.direction;
+    if (st.cutRect && st.cutRect.w >= 0.1 && st.cutRect.h >= 0.1) {
+      return {
+        ...st,
+        x: st.cutRect.x,
+        y: st.cutRect.y,
+        w: st.cutRect.w,
+        h: st.cutRect.h,
+        ...(baseDir ? { direction: baseDir } : {}),
+      };
+    }
+    return baseDir ? { ...st, direction: baseDir } : st;
+  };
   const floorLayers = [...blueprint.layers]
     .filter((l) => l.kind === 'floor')
     .sort((a, b) => a.elevationMeters - b.elevationMeters);
@@ -674,6 +845,18 @@ export function resolveStaircasePlans(
   const flights: ResolvedStairFlight[] = [];
   const landings: ResolvedStairLanding[] = [];
   const balustrades: ResolvedStairBalustrade[] = [];
+  const topSlabs: ResolvedStairTopSlab[] = [];
+  const pushTopSlabIfEnabled = (floorIndex: number, st: RectElement) => {
+    if (!st.topSlab?.enabled) return;
+    const tr =
+      st.topSlab.rect && st.topSlab.rect.w >= 0.1 && st.topSlab.rect.h >= 0.1
+        ? st.topSlab.rect
+        : st.cutRect && st.cutRect.w >= 0.1 && st.cutRect.h >= 0.1
+          ? st.cutRect
+          : { x: st.x, y: st.y, w: st.w, h: st.h };
+    const topY = Math.max(0.15, Number(st.topSlab.heightMeters) || 2.85);
+    topSlabs.push({ floorIndex, x: tr.x, y: tr.y, w: tr.w, h: tr.h, topY });
+  };
 
   const linkedGroups = new Map<string, RectElement[]>();
   const unlinked: RectElement[] = [];
@@ -711,8 +894,10 @@ export function resolveStaircasePlans(
     if (path.isSameBounds && fLast > fFirst) {
       flights.push({ floorIndex: fFirst, rect: first, yStart: 0, yEnd: storyHeight });
       if (first.cutOpeningAbove || last.cutOpeningAbove) {
-        balustrades.push({ floorIndex: fLast, rect: last });
+        const cutOwner = last.cutRect ? last : first;
+        balustrades.push({ floorIndex: fLast, rect: applyCutRectToStair(cutOwner) });
       }
+      pushTopSlabIfEnabled(fLast, last.topSlab?.enabled ? last : first);
     } else {
       const lowFloorIdx = isStairPinAtTop(first) && fFirst > 0 ? fFirst - 1 : fFirst;
       const highFloorIdx = Math.max(lowFloorIdx + 1, fLast);
@@ -800,7 +985,22 @@ export function resolveStaircasePlans(
       }
 
       if (last.cutOpeningAbove && highFloorIdx > lowFloorIdx) {
-        balustrades.push({ floorIndex: highFloorIdx, rect: { ...last, direction: dir2 } });
+        const cutOwner = last.cutRect ? last : first.cutRect ? first : last;
+        balustrades.push({
+          floorIndex: highFloorIdx,
+          rect: applyCutRectToStair(cutOwner, cutOwner === last ? dir2 : undefined),
+        });
+      } else if ((first.cutOpeningAbove || last.cutRect || first.cutRect) && highFloorIdx > lowFloorIdx) {
+        const cutOwner = last.cutRect ? last : first;
+        if (cutOwner.cutOpeningAbove !== false) {
+          balustrades.push({
+            floorIndex: highFloorIdx,
+            rect: applyCutRectToStair(cutOwner, cutOwner === last ? dir2 : undefined),
+          });
+        }
+      }
+      if (highFloorIdx > lowFloorIdx) {
+        pushTopSlabIfEnabled(highFloorIdx, last.topSlab?.enabled ? last : first);
       }
     }
   });
@@ -866,6 +1066,12 @@ export function resolveStaircasePlans(
           yStart: Math.min(lowOff, highOff),
           yEnd: Math.max(lowOff, highOff),
         });
+        if (st.cutRect && st.cutOpeningAbove !== false) {
+          const pinAtTop = isStairPinAtTop(st);
+          const cutFloorIdx = pinAtTop && fIdx > 0 ? fIdx : fIdx + 1;
+          balustrades.push({ floorIndex: cutFloorIdx, rect: applyCutRectToStair(st) });
+          pushTopSlabIfEnabled(cutFloorIdx, st);
+        }
         continue;
       }
 
@@ -873,12 +1079,16 @@ export function resolveStaircasePlans(
         const pinAtTop = isStairPinAtTop(st);
         if (pinAtTop && fIdx > 0) {
           flights.push({ floorIndex: fIdx - 1, rect: st, yStart: 0, yEnd: storyHeight + lowOff });
-          balustrades.push({ floorIndex: fIdx, rect: st });
+          if (st.cutOpeningAbove !== false) {
+            balustrades.push({ floorIndex: fIdx, rect: applyCutRectToStair(st) });
+          }
+          pushTopSlabIfEnabled(fIdx, st);
         } else {
           flights.push({ floorIndex: fIdx, rect: st, yStart: lowOff, yEnd: storyHeight });
-          if (st.cutOpeningAbove) {
-            balustrades.push({ floorIndex: fIdx + 1, rect: st });
+          if (st.cutOpeningAbove || (st.cutOpeningAbove !== false && Boolean(st.cutRect))) {
+            balustrades.push({ floorIndex: fIdx + 1, rect: applyCutRectToStair(st) });
           }
+          pushTopSlabIfEnabled(fIdx + 1, st);
         }
         continue;
       }
@@ -887,16 +1097,20 @@ export function resolveStaircasePlans(
     const pinAtTop = isStairPinAtTop(st);
     if (pinAtTop && fIdx > 0) {
       flights.push({ floorIndex: fIdx - 1, rect: st, yStart: 0, yEnd: storyHeight });
-      balustrades.push({ floorIndex: fIdx, rect: st });
+      if (st.cutOpeningAbove !== false) {
+        balustrades.push({ floorIndex: fIdx, rect: applyCutRectToStair(st) });
+      }
+      pushTopSlabIfEnabled(fIdx, st);
     } else {
       flights.push({ floorIndex: fIdx, rect: st, yStart: 0, yEnd: storyHeight });
-      if (st.cutOpeningAbove) {
-        balustrades.push({ floorIndex: fIdx + 1, rect: st });
+      if (st.cutOpeningAbove || (st.cutOpeningAbove !== false && Boolean(st.cutRect))) {
+        balustrades.push({ floorIndex: fIdx + 1, rect: applyCutRectToStair(st) });
       }
+      pushTopSlabIfEnabled(fIdx + 1, st);
     }
   }
 
-  return { flights, landings, balustrades };
+  return { flights, landings, balustrades, topSlabs };
 }
 
 function collectStairHolesForLayer(blueprint: CadBlueprintExport, layerId: string): Point2D[][] {
@@ -947,14 +1161,108 @@ function holesOverlapOrMatch(a: Point2D[], b: Point2D[]): boolean {
   );
 }
 
+function holeBounds(h: Point2D[]): { minX: number; maxX: number; minY: number; maxY: number } {
+  let minX = Infinity,
+    maxX = -Infinity,
+    minY = Infinity,
+    maxY = -Infinity;
+  for (const p of h) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+  return { minX, maxX, minY, maxY };
+}
+
+function slabTouchesOrOverlapsBox(
+  slab: SlabPolygon,
+  hb: { minX: number; maxX: number; minY: number; maxY: number },
+  margin = 0.03
+): boolean {
+  const sb = holeBounds(slab.outline);
+  if (
+    sb.maxX < hb.minX - margin ||
+    sb.minX > hb.maxX + margin ||
+    sb.maxY < hb.minY - margin ||
+    sb.minY > hb.maxY + margin
+  ) {
+    return false;
+  }
+  const cx = (hb.minX + hb.maxX) / 2;
+  const cy = (hb.minY + hb.maxY) / 2;
+  if (pointInPolygon(cx, cy, slab.outline)) return true;
+  const corners = [
+    { x: hb.minX, y: hb.minY },
+    { x: hb.maxX, y: hb.minY },
+    { x: hb.maxX, y: hb.maxY },
+    { x: hb.minX, y: hb.maxY },
+  ];
+  return corners.some((c) => pointInPolygon(c.x, c.y, slab.outline));
+}
+
+function canAttachHoleStrictlyInside(h: Point2D[], slab: SlabPolygon, margin = 0.03): boolean {
+  if (h.length < 3 || slab.outline.length < 3) return false;
+  const hb = holeBounds(h);
+  const cx = (hb.minX + hb.maxX) / 2;
+  const cy = (hb.minY + hb.maxY) / 2;
+  if (!pointInPolygon(cx, cy, slab.outline)) return false;
+  for (const p of h) {
+    if (!pointInPolygon(p.x, p.y, slab.outline)) return false;
+  }
+  for (const v of slab.outline) {
+    if (
+      v.x >= hb.minX - margin &&
+      v.x <= hb.maxX + margin &&
+      v.y >= hb.minY - margin &&
+      v.y <= hb.maxY + margin
+    ) {
+      return false;
+    }
+  }
+  const exMin = hb.minX - margin;
+  const exMax = hb.maxX + margin;
+  const eyMin = hb.minY - margin;
+  const eyMax = hb.maxY + margin;
+  const boxCorners = [
+    { x: exMin, y: eyMin },
+    { x: exMax, y: eyMin },
+    { x: exMax, y: eyMax },
+    { x: exMin, y: eyMax },
+  ];
+  for (let i = 0; i < slab.outline.length; i++) {
+    const a = slab.outline[i];
+    const b = slab.outline[(i + 1) % slab.outline.length];
+    const sMinX = Math.min(a.x, b.x);
+    const sMaxX = Math.max(a.x, b.x);
+    const sMinY = Math.min(a.y, b.y);
+    const sMaxY = Math.max(a.y, b.y);
+    if (sMaxX < exMin || sMinX > exMax || sMaxY < eyMin || sMinY > eyMax) continue;
+    for (let j = 0; j < 4; j++) {
+      const c1 = boxCorners[j];
+      const c2 = boxCorners[(j + 1) % 4];
+      if (pointToSegmentDist(c1, a, b).dist <= margin) return false;
+      if (segmentIntersectParams(a.x, a.y, b.x, b.y, c1.x, c1.y, c2.x, c2.y) !== null) return false;
+    }
+  }
+  for (const eh of slab.holes || []) {
+    const eb = holeBounds(eh);
+    const sep =
+      eb.maxX < hb.minX - margin ||
+      eb.minX > hb.maxX + margin ||
+      eb.maxY < hb.minY - margin ||
+      eb.minY > hb.maxY + margin;
+    if (!sep) return false;
+  }
+  return true;
+}
+
 function attachStairHoles(slabs: SlabPolygon[], stairHoles: Point2D[][]): SlabPolygon[] {
   if (stairHoles.length === 0) return slabs;
   return slabs.map((s) => {
     const existing = s.holes || [];
     const matching = stairHoles.filter((h) => {
-      const cx = (h[0].x + h[2].x) / 2;
-      const cy = (h[0].y + h[2].y) / 2;
-      if (!pointInPolygon(cx, cy, s.outline)) return false;
+      if (!canAttachHoleStrictlyInside(h, s)) return false;
       return !existing.some((eh) => holesOverlapOrMatch(h, eh));
     });
     if (matching.length === 0) return s;
@@ -971,13 +1279,17 @@ export function getFloorGeometryPolygons(
   const wallSegs = [
     ...blueprint.walls,
     ...blueprint.windows,
+    ...(blueprint.wallOpenings || []),
     ...blueprint.doors,
+    ...(blueprint.rollerDoors || []),
     ...blueprint.glassWalls,
   ].filter((s) => s.layerId === layerId);
 
-  const balconySegs = [...blueprint.balconyEdges, ...blueprint.fences].filter(
-    (s) => s.layerId === layerId
-  );
+  const balconySegs = [
+    ...blueprint.balconyEdges,
+    ...blueprint.fences,
+    ...(blueprint.slidingGates || []),
+  ].filter((s) => s.layerId === layerId);
   const balconyRects = (blueprint.balconies || []).filter((r) => r.layerId === layerId);
   const floorSlabSegs = (blueprint.floorSlabs || []).filter((s) => s.layerId === layerId);
 
@@ -1152,6 +1464,54 @@ export function getFloorGeometryPolygons(
     }
   }
 
+  // Include explicit RectElement balconies into finalOutdoor before cut subtraction
+  balconyRects.forEach((r) => {
+    for (let row = 0; row < rows; row++) {
+      const py = y0 + (row + 0.5) * cell;
+      if (py < r.y || py > r.y + r.h) continue;
+      for (let col = 0; col < cols; col++) {
+        const px = x0 + (col + 0.5) * cell;
+        if (px >= r.x && px <= r.x + r.w) {
+          const idx = row * cols + col;
+          if (!finalInterior[idx]) finalOutdoor[idx] = 1;
+        }
+      }
+    }
+  });
+
+  // If user didn't close outer walls yet, seed bounding-box fallback in finalInterior before cuts
+  let hasAnyInterior = false;
+  for (let i = 0; i < total; i++) {
+    if (finalInterior[i]) {
+      hasAnyInterior = true;
+      break;
+    }
+  }
+  if (!hasAnyInterior && wallSegs.length > 0) {
+    let wMinX = Infinity;
+    let wMaxX = -Infinity;
+    let wMinY = Infinity;
+    let wMaxY = -Infinity;
+    wallSegs.forEach((s) => {
+      wMinX = Math.min(wMinX, s.x1, s.x2);
+      wMaxX = Math.max(wMaxX, s.x1, s.x2);
+      wMinY = Math.min(wMinY, s.y1, s.y2);
+      wMaxY = Math.max(wMaxY, s.y1, s.y2);
+    });
+    if (wMaxX - wMinX > 0.5 && wMaxY - wMinY > 0.5) {
+      for (let row = 0; row < rows; row++) {
+        const py = y0 + (row + 0.5) * cell;
+        if (py < wMinY || py > wMaxY) continue;
+        for (let col = 0; col < cols; col++) {
+          const px = x0 + (col + 0.5) * cell;
+          if (px >= wMinX && px <= wMaxX) {
+            finalInterior[row * cols + col] = 1;
+          }
+        }
+      }
+    }
+  }
+
   // Subtract any Floor Cut (open void) polygons cleanly from both interior and balcony slabs
   const cutPolys = extractClosedLoops(
     (blueprint.floorCuts || []).filter((c) => c.layerId === layerId)
@@ -1172,46 +1532,47 @@ export function getFloorGeometryPolygons(
   }
 
   let interiorSlabs = maskToSlabPolygons(finalInterior, x0, y0, cell, cols, rows);
-  const outdoorSlabs = maskToSlabPolygons(finalOutdoor, x0, y0, cell, cols, rows);
-  balconyRects.forEach((r) => {
-    outdoorSlabs.push({
-      outline: [
-        { x: r.x, y: r.y },
-        { x: r.x + r.w, y: r.y },
-        { x: r.x + r.w, y: r.y + r.h },
-        { x: r.x, y: r.y + r.h },
-      ],
-    });
-  });
+  let outdoorSlabs = maskToSlabPolygons(finalOutdoor, x0, y0, cell, cols, rows);
 
-  if (interiorSlabs.length === 0 && wallSegs.length > 0) {
-    let wMinX = Infinity;
-    let wMaxX = -Infinity;
-    let wMinY = Infinity;
-    let wMaxY = -Infinity;
-    wallSegs.forEach((s) => {
-      wMinX = Math.min(wMinX, s.x1, s.x2);
-      wMaxX = Math.max(wMaxX, s.x1, s.x2);
-      wMinY = Math.min(wMinY, s.y1, s.y2);
-      wMaxY = Math.max(wMaxY, s.y1, s.y2);
-    });
-    if (wMaxX - wMinX > 0.5 && wMaxY - wMinY > 0.5) {
-      interiorSlabs = [
-        {
-          outline: [
-            { x: wMinX, y: wMinY },
-            { x: wMaxX, y: wMinY },
-            { x: wMaxX, y: wMaxY },
-            { x: wMinX, y: wMaxY },
-          ],
-        },
-      ];
+  // Subtract any boundary-touching, wall-crossing, or hole-overlapping stair cuts in raster space
+  // so EarCut never fills concrete across an intersecting hole, while keeping strictly-interior holes exact!
+  const strictStairHoles: Point2D[][] = [];
+  const rasterStairHoles: Point2D[][] = [];
+  if (stairHoles.length > 0) {
+    const allPreSlabs = [...interiorSlabs, ...outdoorSlabs];
+    for (const h of stairHoles) {
+      const hb = holeBounds(h);
+      const overlappingSlabs = allPreSlabs.filter((s) => slabTouchesOrOverlapsBox(s, hb));
+      const allSafe =
+        overlappingSlabs.length > 0 &&
+        overlappingSlabs.every((s) => canAttachHoleStrictlyInside(h, s));
+      if (allSafe) {
+        strictStairHoles.push(h);
+      } else {
+        rasterStairHoles.push(h);
+      }
+    }
+    if (rasterStairHoles.length > 0) {
+      for (let r = 0; r < rows; r++) {
+        const py = y0 + (r + 0.5) * cell;
+        for (let c = 0; c < cols; c++) {
+          const idx = r * cols + c;
+          if (!finalInterior[idx] && !finalOutdoor[idx]) continue;
+          const px = x0 + (c + 0.5) * cell;
+          if (rasterStairHoles.some((rh) => pointInPolygon(px, py, rh))) {
+            finalInterior[idx] = 0;
+            finalOutdoor[idx] = 0;
+          }
+        }
+      }
+      interiorSlabs = maskToSlabPolygons(finalInterior, x0, y0, cell, cols, rows);
+      outdoorSlabs = maskToSlabPolygons(finalOutdoor, x0, y0, cell, cols, rows);
     }
   }
 
   return {
-    interior: attachStairHoles(interiorSlabs, stairHoles),
-    outdoor: attachStairHoles(outdoorSlabs, stairHoles),
+    interior: attachStairHoles(interiorSlabs, strictStairHoles),
+    outdoor: attachStairHoles(outdoorSlabs, strictStairHoles),
   };
 }
 
@@ -1325,7 +1686,11 @@ export function getFloorSplitZones(
     ];
   }
 
-  const stairHoles = collectStairHolesForLayer(blueprint, layerId);
+  const allStairHoles = collectStairHolesForLayer(blueprint, layerId);
+  const allBasePolys = [...base.interior, ...base.outdoor];
+  const stairHoles = allStairHoles.filter((h) =>
+    allBasePolys.some((s) => (s.holes || []).some((eh) => holesOverlapOrMatch(h, eh)))
+  );
   const allPolys = [...base.interior, ...base.outdoor];
   if (allPolys.length === 0) {
     return [
@@ -1512,7 +1877,11 @@ export function splitWallRunsByFloorZones(
   wallHeight = 2.85
 ): SplitWallRunSegment[] {
   if (zones.length === 0) {
-    return runs.map((run) => ({ run, yBase: 0, wallTopY: wallHeight }));
+    return runs.map((run) => ({
+      run,
+      yBase: 0,
+      wallTopY: run.customHeightMeters != null ? Math.max(0.15, run.customHeightMeters) : wallHeight,
+    }));
   }
 
   const out: SplitWallRunSegment[] = [];
@@ -1555,11 +1924,32 @@ export function splitWallRunsByFloorZones(
         if (b - a > 0.04) subWindows.push([a, b]);
       });
 
+      const subFullWindows: Array<[number, number]> = [];
+      (run.fullWindows || []).forEach(([ws, we]) => {
+        const a = Math.max(ws, distStart) - distStart;
+        const b = Math.min(we, distEnd) - distStart;
+        if (b - a > 0.04) subFullWindows.push([a, b]);
+      });
+
       const subDoors: Array<[number, number]> = [];
       run.doors.forEach(([ds, de]) => {
         const a = Math.max(ds, distStart) - distStart;
         const b = Math.min(de, distEnd) - distStart;
         if (b - a > 0.04) subDoors.push([a, b]);
+      });
+
+      const subRollerDoors: Array<[number, number]> = [];
+      (run.rollerDoors || []).forEach(([ds, de]) => {
+        const a = Math.max(ds, distStart) - distStart;
+        const b = Math.min(de, distEnd) - distStart;
+        if (b - a > 0.04) subRollerDoors.push([a, b]);
+      });
+
+      const subOpenings: WallOpeningSpan[] = [];
+      (run.openings || []).forEach((op) => {
+        const a = Math.max(op.s, distStart) - distStart;
+        const b = Math.min(op.e, distEnd) - distStart;
+        if (b - a > 0.04) subOpenings.push({ ...op, s: a, e: b });
       });
 
       const yBase = getMinFloorOffsetForSegment(zones, footprintSlabs, sx1, sy1, sx2, sy2, wallHeight);
@@ -1571,10 +1961,16 @@ export function splitWallRunsByFloorZones(
           y2: sy2,
           length: subLen,
           windows: subWindows,
+          fullWindows: subFullWindows,
           doors: subDoors,
+          rollerDoors: subRollerDoors,
+          openings: subOpenings,
+          ...(run.customHeightMeters != null ? { customHeightMeters: run.customHeightMeters } : {}),
+          ...(run.fillToRoof ? { fillToRoof: true } : {}),
         },
         yBase,
-        wallTopY: wallHeight,
+        wallTopY:
+          run.customHeightMeters != null ? yBase + Math.max(0.15, run.customHeightMeters) : wallHeight,
       });
     }
   }
@@ -1704,94 +2100,6 @@ function minDistToPolygon(px: number, py: number, poly: Point2D[]): number {
   return minD;
 }
 
-type Pt3 = { x: number; y: number; z: number; level?: number };
-
-function triangulateRoofPolygon(points: Pt3[], boundary: Point2D[]): Array<[Pt3, Pt3, Pt3]> {
-  if (points.length < 3) return [];
-
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let minZ = Infinity;
-  let maxZ = -Infinity;
-  points.forEach((p) => {
-    minX = Math.min(minX, p.x);
-    maxX = Math.max(maxX, p.x);
-    minZ = Math.min(minZ, p.z);
-    maxZ = Math.max(maxZ, p.z);
-  });
-
-  const dx = maxX - minX;
-  const dz = maxZ - minZ;
-  const deltaMax = Math.max(dx, dz, 10) * 10;
-  const midX = (minX + maxX) / 2;
-  const midZ = (minZ + maxZ) / 2;
-
-  const st0: Pt3 = { x: midX - 20 * deltaMax, y: 0, z: midZ - deltaMax };
-  const st1: Pt3 = { x: midX, y: 0, z: midZ + 20 * deltaMax };
-  const st2: Pt3 = { x: midX + 20 * deltaMax, y: 0, z: midZ - deltaMax };
-
-  type Tri = [Pt3, Pt3, Pt3];
-  let triangles: Tri[] = [[st0, st1, st2]];
-
-  const inCircumcircle = (p: Pt3, [a, b, c]: Tri): boolean => {
-    const ax = a.x - p.x;
-    const az = a.z - p.z;
-    const bx = b.x - p.x;
-    const bz = b.z - p.z;
-    const cx = c.x - p.x;
-    const cz = c.z - p.z;
-    const orient = (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x);
-    const det =
-      (ax * ax + az * az) * (bx * cz - cx * bz) -
-      (bx * bx + bz * bz) * (ax * cz - cx * az) +
-      (cx * cx + cz * cz) * (ax * bz - bx * az);
-    return orient > 0 ? det > 1e-8 : det < -1e-8;
-  };
-
-  for (const p of points) {
-    const bad: Tri[] = [];
-    for (const tri of triangles) {
-      if (inCircumcircle(p, tri)) bad.push(tri);
-    }
-
-    const polygonEdges: Array<[Pt3, Pt3]> = [];
-    for (const tri of bad) {
-      const edges: Array<[Pt3, Pt3]> = [
-        [tri[0], tri[1]],
-        [tri[1], tri[2]],
-        [tri[2], tri[0]],
-      ];
-      for (const e of edges) {
-        const shared = bad.some(
-          (other) =>
-            other !== tri &&
-            ((other[0] === e[0] && other[1] === e[1]) ||
-              (other[1] === e[0] && other[0] === e[1]) ||
-              (other[1] === e[0] && other[2] === e[1]) ||
-              (other[2] === e[0] && other[1] === e[1]) ||
-              (other[2] === e[0] && other[0] === e[1]) ||
-              (other[0] === e[0] && other[2] === e[1]))
-        );
-        if (!shared) polygonEdges.push(e);
-      }
-    }
-
-    triangles = triangles.filter((t) => !bad.includes(t));
-    for (const [e0, e1] of polygonEdges) triangles.push([e0, e1, p]);
-  }
-
-  return triangles.filter((tri) => {
-    if (tri.includes(st0) || tri.includes(st1) || tri.includes(st2)) return false;
-    const cx = (tri[0].x + tri[1].x + tri[2].x) / 3;
-    const cz = (tri[0].z + tri[1].z + tri[2].z) / 3;
-    const area2 = Math.abs(
-      (tri[1].x - tri[0].x) * (tri[2].z - tri[0].z) -
-        (tri[2].x - tri[0].x) * (tri[1].z - tri[0].z)
-    );
-    return area2 > 1e-4 && pointInPolygon(cx, cz, boundary);
-  });
-}
-
 export function buildRoofLayerGeometry(
   edges: LineElement[],
   heightPoints: RoofPointElement[],
@@ -1829,106 +2137,9 @@ export function buildRoofLayerGeometry(
       (hp) => pointInPolygon(hp.x, hp.y, poly) || minDistToPolygon(hp.x, hp.y, poly) < 0.45
     );
     const activeHps = localHps.length > 0 ? localHps : heightPoints;
-
-    const nearestHeight = (x: number, y: number): { yVal: number; level: number } => {
-      if (activeHps.length === 0) return { yVal: highY, level: 1 };
-      let best = activeHps[0];
-      let bestD = Infinity;
-      for (const hp of activeHps) {
-        const d = Math.hypot(hp.x - x, hp.y - y);
-        if (d < bestD) {
-          bestD = d;
-          best = hp;
-        }
-      }
-      return { yVal: levelToY(best.level), level: best.level };
-    };
-
-    const pts: Pt3[] = [];
-    const addUniquePt = (p: Pt3) => {
-      if (!pts.some((q) => Math.hypot(q.x - p.x, q.z - p.z) < 0.12)) pts.push(p);
-    };
-
-    const boundaryWithHeights: Pt3[] = [];
-    for (let i = 0; i < poly.length; i++) {
-      const a = poly[i];
-      const b = poly[(i + 1) % poly.length];
-      const aH = nearestHeight(a.x, a.y);
-      const aPt: Pt3 = { x: a.x, y: aH.yVal, z: a.y, level: aH.level };
-      boundaryWithHeights.push(aPt);
-      addUniquePt(aPt);
-
-      const edgeHps: Array<{ t: number; hp: RoofPointElement }> = [];
-      for (const hp of activeHps) {
-        const res = pointToSegmentDist({ x: hp.x, y: hp.y }, a, b);
-        if (res.dist < 0.3 && res.t > 0.04 && res.t < 0.96) edgeHps.push({ t: res.t, hp });
-      }
-      edgeHps.sort((u, v) => u.t - v.t);
-      const edx = b.x - a.x;
-      const edy = b.y - a.y;
-      for (const item of edgeHps) {
-        const ePt: Pt3 = {
-          x: a.x + edx * item.t,
-          y: levelToY(item.hp.level),
-          z: a.y + edy * item.t,
-          level: item.hp.level,
-        };
-        boundaryWithHeights.push(ePt);
-        addUniquePt(ePt);
-      }
-    }
-
-    for (let i = 0; i < boundaryWithHeights.length; i++) {
-      const p1 = boundaryWithHeights[i];
-      const p2 = boundaryWithHeights[(i + 1) % boundaryWithHeights.length];
-      ridgeBeams.push([p1.x, p1.y, p1.z, p2.x, p2.y, p2.z]);
-    }
-
-    const interiorPeaks: Pt3[] = [];
-    for (const hp of activeHps) {
-      if (pointInPolygon(hp.x, hp.y, poly) && minDistToPolygon(hp.x, hp.y, poly) >= 0.3) {
-        const p: Pt3 = { x: hp.x, y: levelToY(hp.level), z: hp.y, level: hp.level };
-        addUniquePt(p);
-        interiorPeaks.push(p);
-      }
-    }
-
-    const tris = triangulateRoofPolygon(pts, poly);
-    for (const [a, b, c] of tris) {
-      const ux = b.x - a.x;
-      const uz = b.z - a.z;
-      const vx = c.x - a.x;
-      const vz = c.z - a.z;
-      const ny = uz * vx - ux * vz;
-      if (ny >= 0) verts.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
-      else verts.push(a.x, a.y, a.z, c.x, c.y, c.z, b.x, b.y, b.z);
-    }
-
-    if (interiorPeaks.length >= 2) {
-      const topPeaks = interiorPeaks.filter((p) => p.level === minLevel);
-      for (let i = 0; i < topPeaks.length - 1; i++) {
-        ridgeBeams.push([
-          topPeaks[i].x,
-          topPeaks[i].y,
-          topPeaks[i].z,
-          topPeaks[i + 1].x,
-          topPeaks[i + 1].y,
-          topPeaks[i + 1].z,
-        ]);
-      }
-    }
-    for (const pk of interiorPeaks) {
-      const sortedCorners = [...poly]
-        .map((c) => {
-          const ch = nearestHeight(c.x, c.y);
-          return { x: c.x, y: ch.yVal, z: c.y, d: Math.hypot(c.x - pk.x, c.y - pk.z) };
-        })
-        .sort((u, v) => u.d - v.d)
-        .slice(0, 2);
-      for (const sc of sortedCorners) {
-        ridgeBeams.push([pk.x, pk.y, pk.z, sc.x, sc.y, sc.z]);
-      }
-    }
+    const built = buildRoofLoopTriangles(poly, activeHps, lowY, highY, minLevel, levelToY);
+    verts.push(...built.verts);
+    ridgeBeams.push(...built.ridgeBeams);
   }
 
   return { positions: new Float32Array(verts), ridgeBeams };
@@ -1957,9 +2168,12 @@ export function getBlueprintBounds(blueprint: CadBlueprintExport): {
   [
     ...blueprint.walls,
     ...blueprint.windows,
+    ...(blueprint.wallOpenings || []),
     ...blueprint.doors,
+    ...(blueprint.rollerDoors || []),
     ...blueprint.glassWalls,
     ...blueprint.fences,
+    ...(blueprint.slidingGates || []),
     ...blueprint.balconyEdges,
     ...(blueprint.floorSlabs || []),
     ...(blueprint.floorCuts || []),
@@ -1975,6 +2189,10 @@ export function getBlueprintBounds(blueprint: CadBlueprintExport): {
   });
 
   (blueprint.poles || []).forEach((p) => expand(p.x, p.y));
+  (blueprint.cars || []).forEach((c) => {
+    expand(c.x - 2.25, c.y - 2.25);
+    expand(c.x + 2.25, c.y + 2.25);
+  });
   (blueprint.floorZones || []).forEach((fz) => fz.points.forEach((pt) => expand(pt.x, pt.y)));
   (blueprint.smartDevices || []).forEach((d) => expand(d.x, d.y));
 

@@ -45,6 +45,11 @@ function getLocalPiHttpUrl(localHubUrl?: string, customerSlug?: string | null): 
   }
 }
 
+const GITHUB_APK_RELEASE_URL =
+  'https://github.com/Kanishka-danthanarayana/SMART_HOME/releases/download/android-latest/aura-smart-home.apk';
+const GITHUB_RELEASES_PAGE =
+  'https://github.com/Kanishka-danthanarayana/SMART_HOME/releases/tag/android-latest';
+
 export const InstallAppModal: React.FC<InstallAppModalProps> = ({
   isOpen,
   onClose,
@@ -169,10 +174,19 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
                 when away.
               </p>
               <div className="flex flex-wrap gap-2 pt-1">
-                {apkAvailable && (
+                {apkAvailable ? (
                   <a
                     href="/downloads/aura-smart-home.apk"
-                    download
+                    download="aura-smart-home.apk"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold transition"
+                  >
+                    <Download className="w-3.5 h-3.5" /> Download Android App (.apk)
+                  </a>
+                ) : (
+                  <a
+                    href={GITHUB_APK_RELEASE_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold transition"
                   >
                     <Download className="w-3.5 h-3.5" /> Download Android App (.apk)
@@ -189,10 +203,17 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
                 )}
               </div>
               {!apkAvailable && (
-                <p className="text-[11px] text-amber-200/80">
-                  Native Android <code>.apk</code> package not uploaded yet — place compiled{' '}
-                  <code>aura-smart-home.apk</code> in <code>public/downloads/</code> before
-                  deploying, or install the offline Web App directly from your browser below.
+                <p className="text-[11px] text-stone-300/90 leading-relaxed">
+                  Downloads the Android <code>.apk</code> from your GitHub Release (
+                  <a
+                    href={GITHUB_RELEASES_PAGE}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="underline text-emerald-300"
+                  >
+                    view build status
+                  </a>
+                  ). After installing, open the app and paste your Home Link below once to cache your 3D house offline.
                 </p>
               )}
               {!deferredPrompt && (

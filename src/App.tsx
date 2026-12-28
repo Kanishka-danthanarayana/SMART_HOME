@@ -68,7 +68,12 @@ export function App() {
   const [installerOpen, setInstallerOpen] = useState(false);
   const [installModalOpen, setInstallModalOpen] = useState(() => {
     try {
-      return new URLSearchParams(window.location.search).get('download') === '1';
+      const p = new URLSearchParams(window.location.search);
+      if (p.get('download') === '1') return true;
+      const isNativeShell =
+        window.location.protocol === 'capacitor:' ||
+        (window.location.hostname === 'localhost' && !window.location.port);
+      return isNativeShell && !localStorage.getItem('aura_active_home_slug');
     } catch {
       return false;
     }
@@ -235,7 +240,7 @@ export function App() {
             title="Download / Install Full Offline App & Local/Internet Setup"
           >
             <Download className="w-3.5 h-3.5 text-emerald-300" />
-            <span className="hidden sm:inline">Get App</span>
+            <span>Download App</span>
           </button>
 
           {!isLockedCustomerApp && (

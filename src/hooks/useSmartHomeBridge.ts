@@ -189,7 +189,7 @@ export function useSmartHomeBridge() {
 
   const [authToken, setAuthToken] = useState<string>(() => {
     try {
-      return sessionStorage.getItem(AUTH_TOKEN_KEY) || '';
+      return localStorage.getItem(AUTH_TOKEN_KEY) || sessionStorage.getItem(AUTH_TOKEN_KEY) || '';
     } catch {
       return '';
     }
@@ -198,7 +198,7 @@ export function useSmartHomeBridge() {
   const [authorizedHomes, setAuthorizedHomes] = useState<AuthorizedHomeSummary[]>([]);
   const [activeHomeId, setActiveHomeId] = useState<string>(() => {
     try {
-      return sessionStorage.getItem(ACTIVE_HOME_ID_KEY) || '';
+      return localStorage.getItem(ACTIVE_HOME_ID_KEY) || sessionStorage.getItem(ACTIVE_HOME_ID_KEY) || '';
     } catch {
       return '';
     }
@@ -393,6 +393,7 @@ export function useSmartHomeBridge() {
       .then(async (res) => {
         if (!active) return;
         if (!res.ok) {
+          localStorage.removeItem(AUTH_TOKEN_KEY);
           sessionStorage.removeItem(AUTH_TOKEN_KEY);
           setAuthToken('');
           setAuthUser(null);
@@ -404,12 +405,16 @@ export function useSmartHomeBridge() {
         };
         setAuthUser(data.user);
         setAuthorizedHomes(data.homes || []);
+        const slugMatched = customerSlug
+          ? data.homes.find((h) => h.projectSlug === customerSlug)?.homeId
+          : '';
         const targetHome =
           activeHomeId && data.homes.some((h) => h.homeId === activeHomeId)
             ? activeHomeId
-            : data.homes?.[0]?.homeId || '';
+            : slugMatched || data.homes?.[0]?.homeId || '';
         if (targetHome) {
           setActiveHomeId(targetHome);
+          localStorage.setItem(ACTIVE_HOME_ID_KEY, targetHome);
           sessionStorage.setItem(ACTIVE_HOME_ID_KEY, targetHome);
           connectBackendWs(targetHome, authToken);
         }
@@ -435,14 +440,19 @@ export function useSmartHomeBridge() {
         if (!res.ok) {
           return { ok: false, error: data.error || 'Sign-in failed' };
         }
+        localStorage.setItem(AUTH_TOKEN_KEY, data.token);
         sessionStorage.setItem(AUTH_TOKEN_KEY, data.token);
         setAuthToken(data.token);
         setAuthUser(data.user);
         const homes: AuthorizedHomeSummary[] = data.homes || [];
         setAuthorizedHomes(homes);
-        const firstHome = homes[0]?.homeId || '';
+        const matchedHome = customerSlug
+          ? homes.find((h) => h.projectSlug === customerSlug)
+          : undefined;
+        const firstHome = matchedHome?.homeId || homes[0]?.homeId || '';
         if (firstHome) {
           setActiveHomeId(firstHome);
+          localStorage.setItem(ACTIVE_HOME_ID_KEY, firstHome);
           sessionStorage.setItem(ACTIVE_HOME_ID_KEY, firstHome);
           setConfig((prev) => ({ ...prev, homeId: firstHome, hubMode: 'home_assistant' }));
           connectBackendWs(firstHome, data.token);
@@ -452,7 +462,7 @@ export function useSmartHomeBridge() {
         return { ok: false, error: 'Could not reach AURA Hub server' };
       }
     },
-    [connectBackendWs]
+    [connectBackendWs, customerSlug]
   );
 
   const logout = useCallback(async () => {
@@ -467,6 +477,8 @@ export function useSmartHomeBridge() {
       wsRef.current.close();
       wsRef.current = null;
     }
+    localStorage.removeItem(AUTH_TOKEN_KEY);
+    localStorage.removeItem(ACTIVE_HOME_ID_KEY);
     sessionStorage.removeItem(AUTH_TOKEN_KEY);
     sessionStorage.removeItem(ACTIVE_HOME_ID_KEY);
     setAuthToken('');
@@ -482,6 +494,7 @@ export function useSmartHomeBridge() {
   const selectHome = useCallback(
     (homeId: string) => {
       setActiveHomeId(homeId);
+      localStorage.setItem(ACTIVE_HOME_ID_KEY, homeId);
       sessionStorage.setItem(ACTIVE_HOME_ID_KEY, homeId);
       setConfig((prev) => ({ ...prev, homeId }));
       if (authToken) connectBackendWs(homeId, authToken);
@@ -651,13 +664,26 @@ export function useSmartHomeBridge() {
       };
 
       if (liveMode) {
-        config.devices
-          .filter((d) => d.installationStatus === 'installed' && d.entityId)
-          .forEach((d) => {
-            const { nextOn, nextLevel } = computeTarget(d);
-            void sendLiveDeviceCommand(d, nextOn, nextLevel);
-          });
-        setLastEvent(`${labels[scene]} (Sending to installed devices)`);
+        const toUpdate = config.devices.filter((d) => {
+          if (d.installationStatus !== 'installed' || !d.entityId) return false;
+          const { nextOn, nextLevel } = computeTarget(d);
+          const needsOnChange = d.on !== nextOn;
+          const needsLevelChange =
+            nextOn &&
+            typeof nextLevel === 'number' &&
+            (d.type === 'light' || d.type === 'strip' || d.type === 'fan' || d.type === 'ac') &&
+            d.level !== nextLevel;
+          return needsOnChange || needsLevelChange;
+        });
+        toUpdate.forEach((d) => {
+          const { nextOn, nextLevel } = computeTarget(d);
+          void sendLiveDeviceCommand(d, nextOn, nextLevel);
+        });
+        setLastEvent(
+          toUpdate.length > 0
+            ? `${labels[scene]} (Updating ${toUpdate.length} device${toUpdate.length === 1 ? '' : 's'})`
+            : `${labels[scene]} (Already set)`
+        );
         return;
       }
 

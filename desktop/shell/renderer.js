@@ -71,6 +71,7 @@ let activeProject = null;
 let activeStep = 'overview';
 let isDirty = false;
 let cadReady = false;
+let loadedSlugInCad = null;
 let view3dReady = false;
 let pendingSnapshotResolve = null;
 let quoteCurrency = 'LKR';
@@ -221,9 +222,11 @@ function renderProjectsGrid() {
 
 // ==================== OPEN / SAVE PROJECT ====================
 
-function pushCadToIframe() {
+function pushCadToIframe(force = false) {
   const frame = document.getElementById('frame-cad');
   if (activeProject && frame?.contentWindow && cadReady) {
+    if (!force && loadedSlugInCad === activeProject.slug) return;
+    loadedSlugInCad = activeProject.slug;
     frame.contentWindow.postMessage(
       { type: 'aura-load-project', project: activeProject.cadProject },
       '*'
@@ -304,9 +307,10 @@ async function openProject(slug, initialStep = 'overview') {
   const appFrame = document.getElementById('frame-3d');
   if (!cadFrame.src || cadFrame.src === 'about:blank') {
     cadReady = false;
+    loadedSlugInCad = null;
     cadFrame.src = hubStatus.cadUrl;
   } else {
-    pushCadToIframe();
+    pushCadToIframe(true);
   }
   if (!appFrame.src || appFrame.src === 'about:blank') {
     view3dReady = false;
@@ -400,8 +404,8 @@ const STEP_TO_STAGE = {
 };
 
 async function setWorkspaceStep(step) {
-  // Capture latest CAD changes before leaving CAD tab
-  if (activeStep === 'cad' && step !== 'cad' && isDirty) {
+  // Always capture latest CAD changes before leaving CAD tab
+  if (activeStep === 'cad' && step !== 'cad') {
     await saveActiveProject(true);
   }
   activeStep = step;
@@ -643,12 +647,20 @@ window.addEventListener('message', (event) => {
   if (!msg || typeof msg !== 'object') return;
   if (msg.type === 'aura-cad-ready') {
     cadReady = true;
-    pushCadToIframe();
+    pushCadToIframe(true);
   } else if (msg.type === 'aura-3d-ready') {
     view3dReady = true;
     push3dToIframe();
   } else if (msg.type === 'aura-cad-changed') {
     setSaveState('dirty');
+  } else if ((msg.type === 'aura-cad-autosave' || msg.type === 'aura-cad-save-now') && activeProject && loadedSlugInCad === activeProject.slug) {
+    if (msg.project) {
+      activeProject.cadProject = { ...msg.project, projectName: activeProject.homeName };
+      if (msg.aiBlueprint) {
+        activeProject.aiBlueprint = { ...msg.aiBlueprint, projectName: activeProject.homeName };
+      }
+      saveActiveProject(false);
+    }
   } else if (msg.type === 'aura-cad-snapshot' && pendingSnapshotResolve) {
     pendingSnapshotResolve(msg);
   }
@@ -709,7 +721,9 @@ document.getElementById('btn-hero-import').addEventListener('click', handleImpor
 
 // Workspace Nav & Saving
 document.getElementById('btn-back-projects').addEventListener('click', async () => {
-  if (isDirty) await saveActiveProject(true);
+  if (activeStep === 'cad' || isDirty) await saveActiveProject(true);
+  activeProject = null;
+  loadedSlugInCad = null;
   await refreshProjectsList();
   showScreen('welcome');
 });

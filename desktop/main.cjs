@@ -112,6 +112,7 @@ function buildBlueprintFromCad(proj) {
     })),
     walls: lines.filter((l) => l.kind === 'wall'),
     windows: lines.filter((l) => l.kind === 'window'),
+    wallOpenings: lines.filter((l) => l.kind === 'wall_opening'),
     doors: lines.filter((l) => l.kind === 'door'),
     glassWalls: lines.filter((l) => l.kind === 'glass'),
     fences: lines.filter((l) => l.kind === 'fence'),
@@ -535,6 +536,7 @@ ipcMain.handle('projects:importFile', async () => {
       lines: [
         ...(aiBlueprint.walls || []),
         ...(aiBlueprint.windows || []),
+        ...(aiBlueprint.wallOpenings || []),
         ...(aiBlueprint.doors || []),
         ...(aiBlueprint.glassWalls || []),
         ...(aiBlueprint.fences || []),

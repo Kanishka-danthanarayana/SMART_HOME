@@ -26,6 +26,7 @@ export interface ArchitecturalMaterials<TStd = any, TPhys = any> {
   glassMat: TPhys;
   goldMat: TStd;
   fenceMat: TStd;
+  steelCurtainMat: TStd;
   roofMaterials: TStd[];
   dispose: () => void;
 }
@@ -682,6 +683,12 @@ export function createArchitecturalMaterials<TThree extends ThreeLike>(
     metalness: 0.58,
     envMapIntensity: 1.15,
   });
+  const steelCurtainMat = new THREE.MeshStandardMaterial({
+    color: '#9ca5b0',
+    roughness: 0.34,
+    metalness: 0.68,
+    envMapIntensity: 1.25,
+  });
 
   const roofMaterials = [
     new THREE.MeshStandardMaterial({
@@ -722,6 +729,7 @@ export function createArchitecturalMaterials<TThree extends ThreeLike>(
     glassMat,
     goldMat,
     fenceMat,
+    steelCurtainMat,
     ...roofMaterials,
   ];
 
@@ -734,6 +742,7 @@ export function createArchitecturalMaterials<TThree extends ThreeLike>(
     glassMat,
     goldMat,
     fenceMat,
+    steelCurtainMat,
     roofMaterials,
     dispose: () => {
       textures.forEach((t) => t.dispose());

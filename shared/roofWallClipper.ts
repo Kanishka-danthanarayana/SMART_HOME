@@ -17,7 +17,7 @@ export interface WallTopPoint {
 }
 
 const BARY_TOL = -0.02;
-const ROOF_CLEARANCE = 0.025;
+const ROOF_CLEARANCE = 0.055;
 
 /**
  * Extracts world-space (in roof parent floor coordinates) triangles from buildRoofLayerGeometry output.
@@ -253,7 +253,8 @@ export function computeWallTopProfile(
   x2: number,
   z2: number,
   yBase: number,
-  defaultTopY: number
+  defaultTopY: number,
+  fillToRoof = false
 ): WallTopPoint[] {
   const length = Math.hypot(x2 - x1, z2 - z1);
   if (length < 0.02 || tris.length === 0) {
@@ -265,11 +266,11 @@ export function computeWallTopProfile(
 
   const dx = x2 - x1;
   const dz = z2 - z1;
+  const nx = -dz / length;
+  const nz = dx / length;
   const minClampY = yBase + 0.12;
 
-  const evalRaw = (t: number): number | null => {
-    const px = x1 + dx * t;
-    const pz = z1 + dz * t;
+  const evalPointRaw = (px: number, pz: number): number | null => {
     let lowest: number | null = null;
     for (const tri of tris) {
       const y = evalTriangleAtXZ(tri, px, pz, 0.04);
@@ -280,10 +281,23 @@ export function computeWallTopProfile(
     return lowest;
   };
 
+  const evalRaw = (t: number): number | null => {
+    const px = x1 + dx * t;
+    const pz = z1 + dz * t;
+    const c = evalPointRaw(px, pz);
+    const s1 = evalPointRaw(px + nx * 0.075, pz + nz * 0.075);
+    const s2 = evalPointRaw(px - nx * 0.075, pz - nz * 0.075);
+    const valid = [c, s1, s2].filter((v): v is number => v !== null);
+    if (valid.length === 0) return null;
+    const minVal = Math.min(...valid);
+    return c !== null ? Math.max(c - 0.03, minVal) : minVal;
+  };
+
   const evalClipped = (t: number): number => {
     const r = evalRaw(t);
-    if (r === null || r >= defaultTopY) return defaultTopY;
-    return Math.max(minClampY, Math.min(defaultTopY, r - ROOF_CLEARANCE));
+    if (r === null) return defaultTopY;
+    if (!fillToRoof && r >= defaultTopY) return defaultTopY;
+    return Math.max(minClampY, r - ROOF_CLEARANCE);
   };
 
   // Collect breakpoints where wall crosses any roof triangle edge or uniform samples
@@ -300,8 +314,8 @@ export function computeWallTopProfile(
     }
   }
 
-  // Also add fine samples (every ~0.4m) to catch ridges/valleys or tangent boundaries cleanly
-  const steps = Math.max(2, Math.ceil(length / 0.4));
+  // Also add fine samples to catch ridges/valleys or tangent boundaries cleanly
+  const steps = Math.max(2, Math.ceil(length / (fillToRoof ? 0.25 : 0.4)));
   for (let i = 1; i < steps; i++) ts.push(i / steps);
 
   ts.sort((a, b) => a - b);
