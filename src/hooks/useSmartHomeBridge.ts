@@ -17,8 +17,24 @@ import { DEFAULT_HOME_CONFIG } from '../data/defaultHome';
 const BASE_STORAGE_KEY = 'aura_smart_home_config_v7';
 const ACTIVE_HOME_SLUG_KEY = 'aura_active_home_slug';
 const CLOUD_ORIGIN_KEY = 'aura_cloud_origin';
+const DEFAULT_CLOUD_ORIGIN = 'https://aura-smart-home-642.pages.dev';
 const AUTH_TOKEN_KEY = 'aura_session_token';
 const ACTIVE_HOME_ID_KEY = 'aura_active_home_id';
+
+function detectNativeShell(): boolean {
+  try {
+    const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+    if (cap && (typeof cap.isNativePlatform !== 'function' || cap.isNativePlatform())) {
+      return true;
+    }
+    return (
+      window.location.protocol === 'capacitor:' ||
+      (window.location.hostname === 'localhost' && !window.location.port)
+    );
+  } catch {
+    return false;
+  }
+}
 
 export interface PinPromptState {
   slug: string;
@@ -38,10 +54,7 @@ function getCustomerHomeSlug(): string | null {
         return slug;
       }
     }
-    const isNativeShell =
-      window.location.protocol === 'capacitor:' ||
-      (window.location.hostname === 'localhost' && !window.location.port);
-    if (isNativeShell) {
+    if (detectNativeShell()) {
       return localStorage.getItem(ACTIVE_HOME_SLUG_KEY);
     }
     return null;
@@ -59,11 +72,8 @@ function getCloudOriginPrefix(): string {
       localStorage.setItem(CLOUD_ORIGIN_KEY, cleaned);
       return cleaned;
     }
-    const isNativeShell =
-      window.location.protocol === 'capacitor:' ||
-      (window.location.hostname === 'localhost' && !window.location.port);
-    if (isNativeShell) {
-      return localStorage.getItem(CLOUD_ORIGIN_KEY) || '';
+    if (detectNativeShell()) {
+      return localStorage.getItem(CLOUD_ORIGIN_KEY) || DEFAULT_CLOUD_ORIGIN;
     }
   } catch {
     // ignore
@@ -948,46 +958,69 @@ export function useSmartHomeBridge() {
       const pinKey = `aura_home_pin_${slug}`;
       const pin = (pinOverride ?? sessionStorage.getItem(pinKey) ?? '').trim();
 
-      try {
-        const headers: Record<string, string> = {};
-        if (pin) headers['X-Home-Pin'] = pin;
-        const apiUrl = `${cloudPrefix}/api/projects/${encodeURIComponent(slug)}`;
-        const res = await fetch(apiUrl, { headers, cache: 'no-store' });
-        const ct = res.headers.get('content-type') || '';
-        if (res.ok && ct.includes('application/json')) {
-          const data = (await res.json()) as Record<string, unknown>;
-          if (data.requiresPin) {
-            if (!options?.suppressPinPrompt) {
-              setPinPrompt({
-                slug,
-                homeName: String(data.homeName || slug),
-                customerName: String(data.customerName || ''),
-                error: pinOverride ? 'Incorrect PIN — please try again' : undefined,
-              });
+      const tryFetchProject = async (
+        base: string
+      ): Promise<'ok' | 'pin_failed' | 'not_found' | 'network_err'> => {
+        try {
+          const headers: Record<string, string> = {};
+          if (pin) headers['X-Home-Pin'] = pin;
+          const apiUrl = `${base}/api/projects/${encodeURIComponent(slug)}`;
+          const res = await fetch(apiUrl, { headers, cache: 'no-store' });
+          const ct = res.headers.get('content-type') || '';
+          if (res.ok && ct.includes('application/json')) {
+            const data = (await res.json()) as Record<string, unknown>;
+            if (data.requiresPin) {
+              if (!options?.suppressPinPrompt) {
+                setPinPrompt({
+                  slug,
+                  homeName: String(data.homeName || slug),
+                  customerName: String(data.customerName || ''),
+                  error: pinOverride ? 'Incorrect PIN — please try again' : undefined,
+                });
+              }
+              return 'pin_failed';
             }
-            return false;
-          }
-          const canonicalSlug = typeof data.slug === 'string' ? data.slug.trim() : '';
-          const accountUsername =
-            typeof data.username === 'string' ? data.username.trim().toLowerCase() : '';
-          if (canonicalSlug) {
-            resolvedSlugsRef.current.set(slug, canonicalSlug);
-          }
-          if (pin) {
-            sessionStorage.setItem(pinKey, pin);
-            if (canonicalSlug && canonicalSlug !== slug) {
-              sessionStorage.setItem(`aura_home_pin_${canonicalSlug}`, pin);
+            const canonicalSlug = typeof data.slug === 'string' ? data.slug.trim() : '';
+            const accountUsername =
+              typeof data.username === 'string' ? data.username.trim().toLowerCase() : '';
+            if (canonicalSlug) {
+              resolvedSlugsRef.current.set(slug, canonicalSlug);
             }
-            if (accountUsername && accountUsername !== slug) {
-              sessionStorage.setItem(`aura_home_pin_${accountUsername}`, pin);
+            if (pin) {
+              sessionStorage.setItem(pinKey, pin);
+              if (canonicalSlug && canonicalSlug !== slug) {
+                sessionStorage.setItem(`aura_home_pin_${canonicalSlug}`, pin);
+              }
+              if (accountUsername && accountUsername !== slug) {
+                sessionStorage.setItem(`aura_home_pin_${accountUsername}`, pin);
+              }
             }
+            setPinPrompt(null);
+            applyCloudProjectPayload(data);
+            return 'ok';
           }
-          setPinPrompt(null);
-          applyCloudProjectPayload(data);
-          return true;
+          return 'not_found';
+        } catch {
+          return 'network_err';
         }
-      } catch {
-        // Offline or unreachable: keep using locally cached config
+      };
+
+      const firstOutcome = await tryFetchProject(cloudPrefix);
+      if (firstOutcome === 'ok') return true;
+      if (firstOutcome === 'pin_failed') return false;
+
+      // In native Android/iOS APK, if a previously cached LAN/custom origin is unreachable away from home,
+      // automatically fall back to the public Cloudflare Pages deployment.
+      if (
+        detectNativeShell() &&
+        !cloudBaseOverride &&
+        cloudPrefix &&
+        cloudPrefix !== DEFAULT_CLOUD_ORIGIN &&
+        firstOutcome === 'network_err'
+      ) {
+        const cloudOutcome = await tryFetchProject(DEFAULT_CLOUD_ORIGIN);
+        if (cloudOutcome === 'ok') return true;
+        if (cloudOutcome === 'pin_failed') return false;
       }
 
       // Fallback to static /homes/<slug>.json
@@ -1109,10 +1142,7 @@ export function useSmartHomeBridge() {
       localStorage.setItem(ACTIVE_HOME_SLUG_KEY, resolvedSlug);
       setCustomerSlug(resolvedSlug);
       try {
-        const isNativeShell =
-          window.location.protocol === 'capacitor:' ||
-          (window.location.hostname === 'localhost' && !window.location.port);
-        if (!isNativeShell) {
+        if (!detectNativeShell()) {
           window.history.replaceState(
             null,
             '',

@@ -39,6 +39,10 @@ export const LandingPortal: React.FC<LandingPortalProps> = ({
 
   useEffect(() => {
     document.title = 'AURA Smart Home — 3D Digital Twin & Automation';
+    const isNativeShell =
+      window.location.protocol === 'capacitor:' ||
+      (window.location.hostname === 'localhost' && !window.location.port);
+    if (isNativeShell) return;
     fetch('/downloads/aura-smart-home.apk', { method: 'HEAD' })
       .then((res) => {
         const ct = res.headers.get('content-type') || '';
