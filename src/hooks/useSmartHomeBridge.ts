@@ -212,6 +212,9 @@ export function useSmartHomeBridge() {
   const [pinPrompt, setPinPrompt] = useState<PinPromptState | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
+  const wsTargetRef = useRef<string>('');
+  const verifiedSessionTokenRef = useRef<string>('');
+  const resolvedSlugsRef = useRef<Map<string, string>>(new Map());
   const lastSyncUpdatedAtRef = useRef<number>(0);
   const suppressNextPushRef = useRef<boolean>(false);
   const hasLocalSaveRef = useRef<boolean>(
@@ -296,15 +299,32 @@ export function useSmartHomeBridge() {
 
   // Connect authenticated first-frame WebSocket to AURA Hub Backend (no ?token= in URL)
   const connectBackendWs = useCallback(
-    (homeId: string, token: string) => {
-      if (wsRef.current) {
-        wsRef.current.close();
-        wsRef.current = null;
-      }
+    (homeId: string, token: string, force = false) => {
       if (!homeId || !token) {
+        wsTargetRef.current = '';
+        if (wsRef.current) {
+          wsRef.current.close();
+          wsRef.current = null;
+        }
         setConnectionStatus('demo');
         setConnectionMode('demo');
         return;
+      }
+
+      const targetKey = `${homeId}:${token}`;
+      const existing = wsRef.current;
+      if (
+        !force &&
+        existing &&
+        wsTargetRef.current === targetKey &&
+        (existing.readyState === WebSocket.OPEN || existing.readyState === WebSocket.CONNECTING)
+      ) {
+        return;
+      }
+
+      if (existing) {
+        existing.close();
+        wsRef.current = null;
       }
 
       const prefix = getCloudOriginPrefix();
@@ -313,11 +333,13 @@ export function useSmartHomeBridge() {
         : `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`;
       const wsUrl = `${wsBase}/ws`;
 
+      wsTargetRef.current = targetKey;
       setConnectionStatus('connecting');
       let ws: WebSocket;
       try {
         ws = new WebSocket(wsUrl);
       } catch {
+        wsTargetRef.current = '';
         setConnectionStatus('offline');
         setConnectionMode('demo');
         return;
@@ -372,6 +394,7 @@ export function useSmartHomeBridge() {
       ws.onclose = () => {
         if (wsRef.current === ws) {
           wsRef.current = null;
+          wsTargetRef.current = '';
           setConnectionStatus('offline');
           setConnectionMode('demo');
           setLastEvent('Hub disconnected — showing last known state');
@@ -384,6 +407,15 @@ export function useSmartHomeBridge() {
   // Restore session on reload if token exists in sessionStorage
   useEffect(() => {
     if (!authToken) return;
+    if (
+      verifiedSessionTokenRef.current === authToken &&
+      wsRef.current &&
+      (wsRef.current.readyState === WebSocket.OPEN ||
+        wsRef.current.readyState === WebSocket.CONNECTING) &&
+      activeHomeId
+    ) {
+      return;
+    }
     let active = true;
     const prefix = getCloudOriginPrefix();
     fetch(`${prefix}/api/auth/me`, {
@@ -393,6 +425,7 @@ export function useSmartHomeBridge() {
       .then(async (res) => {
         if (!active) return;
         if (!res.ok) {
+          verifiedSessionTokenRef.current = '';
           localStorage.removeItem(AUTH_TOKEN_KEY);
           sessionStorage.removeItem(AUTH_TOKEN_KEY);
           setAuthToken('');
@@ -449,6 +482,7 @@ export function useSmartHomeBridge() {
         if (!res.ok) {
           return { ok: false, error: data.error || 'Sign-in failed' };
         }
+        verifiedSessionTokenRef.current = data.token;
         localStorage.setItem(AUTH_TOKEN_KEY, data.token);
         sessionStorage.setItem(AUTH_TOKEN_KEY, data.token);
         setAuthToken(data.token);
@@ -459,11 +493,21 @@ export function useSmartHomeBridge() {
           ? homes.find((h) => h.projectSlug === customerSlug)
           : undefined;
         const firstHome = matchedHome?.homeId || homes[0]?.homeId || '';
+        const cleanSecret = password.trim();
+        if (cleanSecret) {
+          const uname = String(data.user?.username || email || '').trim().toLowerCase();
+          if (uname) sessionStorage.setItem(`aura_home_pin_${uname}`, cleanSecret);
+          if (customerSlug) sessionStorage.setItem(`aura_home_pin_${customerSlug}`, cleanSecret);
+        }
+        setPinPrompt(null);
         if (firstHome) {
           setActiveHomeId(firstHome);
           localStorage.setItem(ACTIVE_HOME_ID_KEY, firstHome);
           sessionStorage.setItem(ACTIVE_HOME_ID_KEY, firstHome);
           const chosenMeta = homes.find((h) => h.homeId === firstHome);
+          if (cleanSecret && chosenMeta?.projectSlug) {
+            sessionStorage.setItem(`aura_home_pin_${chosenMeta.projectSlug}`, cleanSecret);
+          }
           if (!customerSlug && chosenMeta?.projectSlug) {
             localStorage.setItem(ACTIVE_HOME_SLUG_KEY, chosenMeta.projectSlug);
             setCustomerSlug(chosenMeta.projectSlug);
@@ -480,6 +524,8 @@ export function useSmartHomeBridge() {
   );
 
   const logout = useCallback(async () => {
+    verifiedSessionTokenRef.current = '';
+    wsTargetRef.current = '';
     const prefix = getCloudOriginPrefix();
     if (authToken) {
       await fetch(`${prefix}/api/auth/logout`, {
@@ -892,7 +938,12 @@ export function useSmartHomeBridge() {
 
   // Fetch customer project using header-based X-Home-Pin (never ?pin= in URL)
   const fetchCustomerProject = useCallback(
-    async (slug: string, pinOverride?: string, cloudBaseOverride?: string): Promise<boolean> => {
+    async (
+      slug: string,
+      pinOverride?: string,
+      cloudBaseOverride?: string,
+      options?: { suppressPinPrompt?: boolean }
+    ): Promise<boolean> => {
       const cloudPrefix = cloudBaseOverride ?? getCloudOriginPrefix();
       const pinKey = `aura_home_pin_${slug}`;
       const pin = (pinOverride ?? sessionStorage.getItem(pinKey) ?? '').trim();
@@ -906,15 +957,31 @@ export function useSmartHomeBridge() {
         if (res.ok && ct.includes('application/json')) {
           const data = (await res.json()) as Record<string, unknown>;
           if (data.requiresPin) {
-            setPinPrompt({
-              slug,
-              homeName: String(data.homeName || slug),
-              customerName: String(data.customerName || ''),
-              error: pinOverride ? 'Incorrect PIN — please try again' : undefined,
-            });
+            if (!options?.suppressPinPrompt) {
+              setPinPrompt({
+                slug,
+                homeName: String(data.homeName || slug),
+                customerName: String(data.customerName || ''),
+                error: pinOverride ? 'Incorrect PIN — please try again' : undefined,
+              });
+            }
             return false;
           }
-          if (pin) sessionStorage.setItem(pinKey, pin);
+          const canonicalSlug = typeof data.slug === 'string' ? data.slug.trim() : '';
+          const accountUsername =
+            typeof data.username === 'string' ? data.username.trim().toLowerCase() : '';
+          if (canonicalSlug) {
+            resolvedSlugsRef.current.set(slug, canonicalSlug);
+          }
+          if (pin) {
+            sessionStorage.setItem(pinKey, pin);
+            if (canonicalSlug && canonicalSlug !== slug) {
+              sessionStorage.setItem(`aura_home_pin_${canonicalSlug}`, pin);
+            }
+            if (accountUsername && accountUsername !== slug) {
+              sessionStorage.setItem(`aura_home_pin_${accountUsername}`, pin);
+            }
+          }
           setPinPrompt(null);
           applyCloudProjectPayload(data);
           return true;
@@ -1010,7 +1077,11 @@ export function useSmartHomeBridge() {
   }, []);
 
   const linkHomeFromCode = useCallback(
-    async (inputUrlOrSlug: string, pin?: string) => {
+    async (
+      inputUrlOrSlug: string,
+      pin?: string,
+      options?: { suppressPinPrompt?: boolean }
+    ) => {
       let targetSlug = inputUrlOrSlug.trim();
       let cloudBase = '';
       try {
@@ -1024,13 +1095,19 @@ export function useSmartHomeBridge() {
       }
       targetSlug = targetSlug.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '');
       if (!targetSlug) return false;
-      const ok = await fetchCustomerProject(targetSlug, pin, cloudBase || undefined);
+      const ok = await fetchCustomerProject(
+        targetSlug,
+        pin,
+        cloudBase || undefined,
+        options
+      );
       if (!ok) return false;
+      const resolvedSlug = resolvedSlugsRef.current.get(targetSlug) || targetSlug;
       if (cloudBase) {
         localStorage.setItem(CLOUD_ORIGIN_KEY, cloudBase);
       }
-      localStorage.setItem(ACTIVE_HOME_SLUG_KEY, targetSlug);
-      setCustomerSlug(targetSlug);
+      localStorage.setItem(ACTIVE_HOME_SLUG_KEY, resolvedSlug);
+      setCustomerSlug(resolvedSlug);
       try {
         const isNativeShell =
           window.location.protocol === 'capacitor:' ||
@@ -1039,7 +1116,7 @@ export function useSmartHomeBridge() {
           window.history.replaceState(
             null,
             '',
-            `/?home=${encodeURIComponent(targetSlug)}&app=1`
+            `/?home=${encodeURIComponent(resolvedSlug)}&app=1`
           );
         }
       } catch {
@@ -1091,8 +1168,21 @@ export function useSmartHomeBridge() {
         }
       }
 
+      const cleanNewPassword = newPassword?.trim() || '';
+      if (hubOk && cleanNewPassword) {
+        if (customerSlug) sessionStorage.setItem(`aura_home_pin_${customerSlug}`, cleanNewPassword);
+        if (updatedUsername) {
+          sessionStorage.setItem(`aura_home_pin_${updatedUsername}`, cleanNewPassword);
+        }
+        const prevUsername = String(authUser?.username || '').trim().toLowerCase();
+        if (prevUsername) sessionStorage.setItem(`aura_home_pin_${prevUsername}`, cleanNewPassword);
+        for (const h of authorizedHomes) {
+          if (h.projectSlug) sessionStorage.setItem(`aura_home_pin_${h.projectSlug}`, cleanNewPassword);
+        }
+      }
+
       const identifier = customerSlug || authUser?.username || authUser?.email || '';
-      if (identifier) {
+      if (!hubOk && identifier) {
         try {
           const res = await fetch(`${prefix}/api/projects/change-credentials`, {
             method: 'POST',
@@ -1101,24 +1191,28 @@ export function useSmartHomeBridge() {
               identifier,
               currentPassword,
               newUsername: newUsername || '',
-              newPassword: newPassword || '',
+              newPassword: cleanNewPassword,
             }),
           });
           const ct = res.headers.get('content-type') || '';
           if (ct.includes('application/json')) {
             const data = await res.json();
-            if (!res.ok && !hubOk) {
+            if (!res.ok) {
               return { ok: false, error: data.error || 'Could not update login' };
             }
-            if (res.ok) {
-              if (data.username) updatedUsername = data.username;
-              if (data.slug && newPassword) {
-                sessionStorage.setItem(`aura_home_pin_${data.slug}`, newPassword);
+            if (data.username) updatedUsername = data.username;
+            if (cleanNewPassword) {
+              if (data.slug) sessionStorage.setItem(`aura_home_pin_${data.slug}`, cleanNewPassword);
+              if (updatedUsername) {
+                sessionStorage.setItem(`aura_home_pin_${updatedUsername}`, cleanNewPassword);
+              }
+              if (customerSlug) {
+                sessionStorage.setItem(`aura_home_pin_${customerSlug}`, cleanNewPassword);
               }
             }
           }
         } catch {
-          if (!hubOk) return { ok: false, error: 'Could not reach server to update login' };
+          return { ok: false, error: 'Could not reach server to update login' };
         }
       } else if (!hubOk) {
         return { ok: false, error: 'Sign in or open your home first to update credentials' };
@@ -1127,7 +1221,7 @@ export function useSmartHomeBridge() {
       setLastEvent('Account username / password updated');
       return { ok: true, username: updatedUsername };
     },
-    [authToken, authUser, customerSlug]
+    [authToken, authUser, authorizedHomes, customerSlug]
   );
 
   const resetToDefault = useCallback(() => {
@@ -1167,10 +1261,10 @@ export function useSmartHomeBridge() {
     selectHome,
     linkHomeFromCode,
     connectToHub: () => {
-      if (activeHomeId && authToken) connectBackendWs(activeHomeId, authToken);
+      if (activeHomeId && authToken) connectBackendWs(activeHomeId, authToken, true);
     },
     reconnectNow: () => {
-      if (activeHomeId && authToken) connectBackendWs(activeHomeId, authToken);
+      if (activeHomeId && authToken) connectBackendWs(activeHomeId, authToken, true);
     },
     fetchHaEntities,
     saveDeviceMappings,

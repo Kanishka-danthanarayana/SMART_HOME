@@ -193,7 +193,7 @@ export function App() {
           onLinkHome={async (slugOrUrl, password) => {
             const secret = (password || '0000').trim();
             const [linkedOk, hubLogin] = await Promise.all([
-              linkHomeFromCode(slugOrUrl, secret),
+              linkHomeFromCode(slugOrUrl, secret, { suppressPinPrompt: true }),
               !slugOrUrl.includes('://') ? login(slugOrUrl, secret) : Promise.resolve({ ok: false }),
             ]);
             return linkedOk || hubLogin.ok;
