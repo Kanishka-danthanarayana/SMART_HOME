@@ -357,6 +357,9 @@
           <span class="brand-title">AURA Smart Home Studio</span>
         </div>
         <div class="row">
+          <button class="status-pill" id="btn-cloud-settings" title="Configure Cloudflare D1 online sync" style="cursor:pointer"><span class="dot" id="cloud-dot"></span><span id="cloud-status-text">Cloud: Checking…</span></button>
+          <button class="btn btn-emerald btn-sm" id="btn-cloud-backup" title="Download full online backup (.json)">Backup All</button>
+          <button class="btn btn-sm" id="btn-cloud-restore" title="Restore projects from backup (.json)">Restore</button>
           <span class="status-pill"><span class="dot"></span><span id="welcome-hub-status">Starting hub…</span></span>
           <button class="btn btn-sm" id="btn-welcome-import">Import JSON</button>
           <button class="btn btn-gold btn-sm" id="btn-welcome-new">+ New Project</button>
@@ -432,9 +435,10 @@
               <div class="field"><label>Telephone Number 2</label><input id="ov-phone2" type="text" placeholder="+94... (optional)" /></div>
               <div class="row" style="gap:10px">
                 <div class="field" style="flex:1"><label>Phone App Username</label><input id="ov-username" type="text" placeholder="customer1" /></div>
-                <div class="field" style="flex:1"><label>Default Password</label><input id="ov-password" type="text" placeholder="0000" /></div>
+                <div class="field" style="flex:1"><label>Password (default: 0000)</label><input id="ov-password" type="text" placeholder="0000" /></div>
               </div>
-              <p style="font-size:11px">Customers log in with this Username &amp; Password (default <code>0000</code>), then can change it anytime from their phone app.</p>
+              <div class="field"><label>Remote Internet Hub Tunnel (Optional, for global control)</label><input id="ov-remote-hub" type="text" placeholder="wss://home1.yourdomain.com/ws" /></div>
+              <p style="font-size:11px">Saves directly to Cloudflare D1 so any PC or phone works from anywhere. Customers log in with Username &amp; Password (default <code>0000</code>).</p>
             </div>
 
             <div class="card">
@@ -869,6 +873,21 @@
         <div class="row" style="justify-content:flex-end; margin-top:4px">
           <button type="button" class="btn" id="btn-new-cancel">Cancel</button>
           <button type="submit" class="btn btn-gold">Create &amp; Open Project</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Cloud Sync Modal -->
+    <div id="modal-cloud" class="modal-backdrop">
+      <form id="form-cloud-settings" class="modal">
+        <h2>Cloudflare Online Sync &amp; Backup</h2>
+        <p style="margin:0; font-size:12px; color:var(--muted)">Every project, quote, survey note, and CAD blueprint syncs directly to your Cloudflare D1 database — nothing stays trapped on this PC.</p>
+        <div class="field"><label>Cloudflare Site URL</label><input id="cloud-url" type="url" required placeholder="https://aura-smart-home-642.pages.dev" /></div>
+        <div class="field"><label>Cloud Admin Token (from Cloudflare Settings)</label><input id="cloud-token" type="password" placeholder="Leave blank to keep existing token" /></div>
+        <div id="toast-cloud" class="toast"></div>
+        <div class="row" style="justify-content:flex-end; margin-top:4px">
+          <button type="button" class="btn" id="btn-cloud-cancel">Close</button>
+          <button type="submit" class="btn btn-gold">Save &amp; Sync Now</button>
         </div>
       </form>
     </div>

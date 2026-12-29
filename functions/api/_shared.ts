@@ -9,8 +9,14 @@ export interface D1DatabaseLike {
   };
 }
 
+export interface R2BucketLike {
+  put(key: string, value: string, options?: Record<string, unknown>): Promise<unknown>;
+  get(key: string): Promise<{ text(): Promise<string> } | null>;
+}
+
 export interface PagesEnv {
   DB?: D1DatabaseLike;
+  BACKUP_BUCKET?: R2BucketLike;
   ADMIN_TOKEN?: string;
 }
 
@@ -26,6 +32,7 @@ export interface ProjectRow {
   cad_project_json: string;
   ai_blueprint_json: string;
   home_config_json: string;
+  studio_meta_json?: string;
   updated_at: number;
 }
 
@@ -130,4 +137,87 @@ export async function ensureProjectsSchema(db: D1DatabaseLike): Promise<void> {
   } catch {
     // Column already exists
   }
+  try {
+    await db
+      .prepare(`ALTER TABLE projects ADD COLUMN studio_meta_json TEXT NOT NULL DEFAULT '{}'`)
+      .bind()
+      .run();
+  } catch {
+    // Column already exists
+  }
+}
+
+export function isHashedPin(pin: string): boolean {
+  return String(pin || '').startsWith('pbkdf2_v1$');
+}
+
+function toHex(bytes: Uint8Array): string {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function fromHex(hex: string): Uint8Array {
+  const clean = hex.replace(/[^a-f0-9]/gi, '');
+  const out = new Uint8Array(Math.floor(clean.length / 2));
+  for (let i = 0; i < out.length; i++) {
+    out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+export async function hashPin(pin: string): Promise<string> {
+  const raw = String(pin || '').trim();
+  if (!raw) return '';
+  if (isHashedPin(raw)) return raw;
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(raw),
+    { name: 'PBKDF2' },
+    false,
+    ['deriveBits']
+  );
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: salt.buffer as ArrayBuffer,
+      iterations: 100_000,
+      hash: 'SHA-256',
+    },
+    key,
+    256
+  );
+  return `pbkdf2_v1$${toHex(salt)}$${toHex(new Uint8Array(bits))}`;
+}
+
+export async function verifyPin(provided: string, stored: string): Promise<boolean> {
+  const s = String(stored || '').trim();
+  const p = String(provided || '').trim();
+  if (!s) return true;
+  if (!isHashedPin(s)) {
+    return constantTimeEqual(p, s);
+  }
+  const parts = s.split('$');
+  if (parts.length !== 3) return false;
+  const salt = fromHex(parts[1]);
+  const expectedHex = parts[2];
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(p),
+    { name: 'PBKDF2' },
+    false,
+    ['deriveBits']
+  );
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: salt.buffer as ArrayBuffer,
+      iterations: 100_000,
+      hash: 'SHA-256',
+    },
+    key,
+    256
+  );
+  return constantTimeEqual(toHex(new Uint8Array(bits)), expectedHex);
 }

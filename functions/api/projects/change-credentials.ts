@@ -1,10 +1,12 @@
 import {
   PagesEnv,
   ProjectRow,
-  constantTimeEqual,
   ensureProjectsSchema,
+  hashPin,
+  isHashedPin,
   jsonResponse,
   sanitizeSlug,
+  verifyPin,
 } from '../_shared';
 
 function sanitizeUsername(raw: string): string {
@@ -49,8 +51,9 @@ export const onRequestPost = async (context: { request: Request; env: PagesEnv }
     return jsonResponse({ error: 'Customer project not found' }, 404);
   }
 
-  const effectivePin = String(row.pin || '').trim() || '0000';
-  if (!constantTimeEqual(currentPassword, effectivePin)) {
+  const storedPin = String(row.pin || '').trim() || '0000';
+  const currentOk = await verifyPin(currentPassword, storedPin);
+  if (!currentOk) {
     return jsonResponse({ error: 'Current password is incorrect' }, 401);
   }
 
@@ -68,18 +71,18 @@ export const onRequestPost = async (context: { request: Request; env: PagesEnv }
     nextUsername = newUsername;
   }
 
-  let nextPin = String(row.pin || '').trim();
+  let nextPinHash = isHashedPin(storedPin) ? storedPin : await hashPin(storedPin);
   if (newPassword) {
     if (newPassword.length < 4) {
       return jsonResponse({ error: 'New password must be at least 4 characters' }, 400);
     }
-    nextPin = newPassword;
+    nextPinHash = await hashPin(newPassword);
   }
 
   const updatedAt = Date.now();
   await env.DB.prepare('UPDATE projects SET username = ?, pin = ?, updated_at = ? WHERE slug = ?')
-    .bind(nextUsername, nextPin, updatedAt, row.slug)
+    .bind(nextUsername, nextPinHash, updatedAt, row.slug)
     .run();
 
-  return jsonResponse({ ok: true, slug: row.slug, username: nextUsername, hasPin: Boolean(nextPin) }, 200);
+  return jsonResponse({ ok: true, slug: row.slug, username: nextUsername, hasPin: Boolean(nextPinHash) }, 200);
 };

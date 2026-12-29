@@ -335,12 +335,16 @@ function renderWorkspaceMeta() {
   document.getElementById('ov-phone1').value = activeProject.phone || '';
   document.getElementById('ov-phone2').value = activeProject.phone2 || '';
   document.getElementById('ov-username').value = activeProject.username || '';
-  document.getElementById('ov-password').value = activeProject.pin || '0000';
+  const ovPassEl = document.getElementById('ov-password');
+  ovPassEl.value = activeProject.pin || '';
+  ovPassEl.placeholder = activeProject.hasPin && !activeProject.pin ? 'Saved (type new to change)' : '0000';
+  const ovRemoteEl = document.getElementById('ov-remote-hub');
+  if (ovRemoteEl) ovRemoteEl.value = activeProject.remoteHubUrl || '';
   document.getElementById('ov-notes').value = activeProject.notes || '';
   const ownerInput = document.getElementById('owner-email');
   if (ownerInput) ownerInput.value = activeProject.username || '';
   const ownerPassInput = document.getElementById('owner-pass');
-  if (ownerPassInput && !ownerPassInput.value) ownerPassInput.value = activeProject.pin || '0000';
+  if (ownerPassInput && !ownerPassInput.value) ownerPassInput.value = activeProject.pin || '';
 
   document.getElementById('ov-stats').innerHTML = `
     <span><strong>${activeProject.floorCount || 0}</strong> Floors</span>
@@ -373,7 +377,16 @@ async function saveActiveProject(captureCad = true) {
   activeProject.phone = document.getElementById('ov-phone1').value.trim();
   activeProject.phone2 = document.getElementById('ov-phone2').value.trim();
   activeProject.username = document.getElementById('ov-username').value.trim().toLowerCase();
-  activeProject.pin = document.getElementById('ov-password').value.trim() || '0000';
+  const typedPass = document.getElementById('ov-password').value.trim();
+  if (typedPass) {
+    activeProject.pin = typedPass;
+  } else if (!activeProject.hasPin) {
+    activeProject.pin = '0000';
+  } else {
+    delete activeProject.pin;
+  }
+  const ovRemoteEl = document.getElementById('ov-remote-hub');
+  if (ovRemoteEl) activeProject.remoteHubUrl = ovRemoteEl.value.trim();
   activeProject.hardwareProfile = 'universal';
   activeProject.notes = document.getElementById('ov-notes').value.trim();
   activeProject.quoteConfig = {
@@ -395,7 +408,13 @@ async function saveActiveProject(captureCad = true) {
   const res = await api.projects.save(activeProject);
   if (res?.ok && res.project) {
     activeProject = res.project;
+    const stateEl = document.getElementById('save-state');
     setSaveState('saved');
+    if (res.cloudSynced) {
+      stateEl.textContent = 'Saved Online ✓';
+    } else if (res.cloudError) {
+      stateEl.textContent = 'Saved Locally (Cloud offline)';
+    }
     renderWorkspaceMeta();
     push3dToIframe();
     await refreshProjectsList();
@@ -753,8 +772,9 @@ document.getElementById('btn-cad-next-3d').addEventListener('click', async () =>
   await saveActiveProject(true);
   setWorkspaceStep('3d');
 });
-['ov-name', 'ov-address', 'ov-phone1', 'ov-phone2', 'ov-notes'].forEach((id) => {
-  document.getElementById(id).addEventListener('input', () => setSaveState('dirty'));
+['ov-name', 'ov-address', 'ov-phone1', 'ov-phone2', 'ov-username', 'ov-password', 'ov-remote-hub', 'ov-notes'].forEach((id) => {
+  const el = document.getElementById(id);
+  if (el) el.addEventListener('input', () => setSaveState('dirty'));
 });
 
 // Quote controls
@@ -961,8 +981,73 @@ function renderDeployAnimations() {
   });
 }
 
+async function refreshCloudBadge(lastSyncRes) {
+  const textEl = document.getElementById('cloud-status-text');
+  const dotEl = document.getElementById('cloud-dot');
+  if (!textEl || !dotEl || !api.cloud) return;
+  const cfg = await api.cloud.getConfig();
+  if (!cfg.configured) {
+    textEl.textContent = 'Cloud: Setup Needed';
+    dotEl.style.background = '#f59e0b';
+    return;
+  }
+  if (lastSyncRes && lastSyncRes.synced === false) {
+    textEl.textContent = 'Cloud: Offline Cache';
+    dotEl.style.background = '#f59e0b';
+    return;
+  }
+  const host = cfg.cloudUrl.replace(/^https?:\/\//, '');
+  textEl.textContent = `Online: ${host}`;
+  dotEl.style.background = '#34d399';
+}
+
+document.getElementById('btn-cloud-settings').addEventListener('click', async () => {
+  const cfg = await api.cloud.getConfig();
+  document.getElementById('cloud-url').value = cfg.cloudUrl || 'https://aura-smart-home-642.pages.dev';
+  document.getElementById('cloud-token').value = '';
+  document.getElementById('modal-cloud').classList.add('open');
+});
+document.getElementById('btn-cloud-cancel').addEventListener('click', () => {
+  document.getElementById('modal-cloud').classList.remove('open');
+});
+document.getElementById('form-cloud-settings').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const res = await api.cloud.saveConfig({
+    cloudUrl: document.getElementById('cloud-url').value.trim(),
+    cloudAdminToken: document.getElementById('cloud-token').value.trim(),
+  });
+  await refreshCloudBadge(res.syncRes);
+  if (res.syncRes?.synced) {
+    await refreshProjectsList();
+    showToast('toast-cloud', `Synced with Cloudflare D1 (${res.syncRes.count} projects).`);
+    setTimeout(() => document.getElementById('modal-cloud').classList.remove('open'), 900);
+  } else {
+    showToast('toast-cloud', res.syncRes?.error || 'Could not sync with Cloudflare', true);
+  }
+});
+document.getElementById('btn-cloud-backup').addEventListener('click', async () => {
+  try {
+    const res = await api.cloud.exportBackup();
+    if (!res.canceled) alert(`Cloudflare backup saved (${res.count} projects):\n${res.outPath}`);
+  } catch (err) {
+    alert(err.message || 'Cloud backup failed.');
+  }
+});
+document.getElementById('btn-cloud-restore').addEventListener('click', async () => {
+  try {
+    const res = await api.cloud.restoreBackup();
+    if (!res.canceled) {
+      await refreshProjectsList();
+      alert(`Restored ${res.restored} customer project(s) to Cloudflare D1!`);
+    }
+  } catch (err) {
+    alert(err.message || 'Cloud restore failed.');
+  }
+});
+
 (async () => {
   renderDeployAnimations();
   renderHubStatus(await api.getStatus());
   await refreshProjectsList();
+  await refreshCloudBadge();
 })();

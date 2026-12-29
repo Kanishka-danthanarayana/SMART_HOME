@@ -132,6 +132,20 @@ function buildBlueprintFromCad(proj) {
   };
 }
 
+const DEFAULT_CLOUD_URL = 'https://aura-smart-home-642.pages.dev';
+
+function readDotEnvAdminToken() {
+  try {
+    const envPath = path.join(getResourcesRoot(), '.env');
+    if (!fs.existsSync(envPath)) return '';
+    const raw = fs.readFileSync(envPath, 'utf-8');
+    const m = raw.match(/^ADMIN_TOKEN=(.+)$/m);
+    return m ? m[1].trim() : '';
+  } catch {
+    return '';
+  }
+}
+
 function loadSettings() {
   const dataDir = getDataDir();
   fs.mkdirSync(dataDir, { recursive: true });
@@ -150,6 +164,8 @@ function loadSettings() {
           adminToken:
             String(parsed.adminToken || '').trim() ||
             `aura_adm_${crypto.randomBytes(12).toString('hex')}`,
+          cloudUrl: String(parsed.cloudUrl || DEFAULT_CLOUD_URL).trim().replace(/\/+$/, ''),
+          cloudAdminToken: String(parsed.cloudAdminToken ?? '').trim() || readDotEnvAdminToken(),
         };
         if (version < 2) {
           fs.writeFileSync(settingsPath, JSON.stringify(upgraded, null, 2), 'utf-8');
@@ -167,6 +183,8 @@ function loadSettings() {
     haToken: '',
     hardwareProfile: 'universal',
     adminToken: `aura_adm_${crypto.randomBytes(12).toString('hex')}`,
+    cloudUrl: DEFAULT_CLOUD_URL,
+    cloudAdminToken: readDotEnvAdminToken(),
   };
   fs.writeFileSync(settingsPath, JSON.stringify(fresh, null, 2), 'utf-8');
   return fresh;
@@ -422,16 +440,197 @@ function createWindow() {
   });
 }
 
+// ==================== Cloudflare D1 Online Sync & Backup ====================
+
+function getCloudConfig() {
+  const cloudUrl = String(currentSettings?.cloudUrl || DEFAULT_CLOUD_URL).trim().replace(/\/+$/, '');
+  const cloudAdminToken = String(currentSettings?.cloudAdminToken || '').trim();
+  return {
+    cloudUrl,
+    cloudAdminToken,
+    configured: Boolean(cloudUrl && cloudAdminToken),
+  };
+}
+
+function stripHeavyMediaForCloud(cadProject) {
+  if (!cadProject || typeof cadProject !== 'object') return {};
+  const ref = cadProject.referenceImage;
+  if (ref && typeof ref.dataUrl === 'string' && ref.dataUrl.length > 180_000) {
+    return { ...cadProject, referenceImage: { ...ref, dataUrl: '' } };
+  }
+  return cadProject;
+}
+
+async function pushProjectToCloud(project, explicitPin = '') {
+  const { cloudUrl, cloudAdminToken, configured } = getCloudConfig();
+  if (!configured || !project?.slug) return { ok: false, error: 'Cloud Sync not configured' };
+
+  const lanIp = getLanIp();
+  const body = {
+    slug: project.slug,
+    username: project.username || '',
+    customerName: project.customerName || project.homeName || project.slug,
+    homeName: project.homeName || project.slug,
+    localHubUrl: project.localHubUrl || (lanIp ? `ws://${lanIp}:${boundPort}/ws` : ''),
+    remoteHubUrl: project.remoteHubUrl || '',
+    pin: explicitPin,
+    cadProject: stripHeavyMediaForCloud(project.cadProject || {}),
+    aiBlueprint: project.aiBlueprint || {},
+    homeConfig: project.homeConfig || {},
+    studioMeta: {
+      address: project.address || '',
+      phone: project.phone || '',
+      phone2: project.phone2 || '',
+      notes: project.notes || '',
+      stage: project.stage || 'survey',
+      hardwareProfile: project.hardwareProfile || 'universal',
+      quoteConfig: project.quoteConfig || null,
+    },
+  };
+
+  try {
+    const res = await fetch(`${cloudUrl}/api/projects`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Admin-Token': cloudAdminToken,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(8000),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return { ok: false, error: data.error || `HTTP ${res.status}` };
+    return { ok: true, slug: data.slug, updatedAt: data.updatedAt };
+  } catch (err) {
+    return { ok: false, error: err?.message || 'Cloud unreachable' };
+  }
+}
+
+async function deleteProjectFromCloud(slug) {
+  const { cloudUrl, cloudAdminToken, configured } = getCloudConfig();
+  if (!configured || !slug) return false;
+  try {
+    const res = await fetch(`${cloudUrl}/api/projects/${encodeURIComponent(slug)}`, {
+      method: 'DELETE',
+      headers: { 'X-Admin-Token': cloudAdminToken },
+      signal: AbortSignal.timeout(6000),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function fetchCloudProjectDetail(slug) {
+  const { cloudUrl, cloudAdminToken, configured } = getCloudConfig();
+  if (!configured || !slug) return null;
+  try {
+    const res = await fetch(`${cloudUrl}/api/projects/${encodeURIComponent(slug)}?admin=1`, {
+      headers: { 'X-Admin-Token': cloudAdminToken },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+function mergeCloudDetailIntoLocal(store, dbPath, detail, existingLocal) {
+  const meta = detail.studioMeta && typeof detail.studioMeta === 'object' ? detail.studioMeta : {};
+  let cadProject = detail.cadProject && typeof detail.cadProject === 'object' ? detail.cadProject : existingLocal?.cadProject || {};
+  if (
+    existingLocal?.cadProject?.referenceImage?.dataUrl &&
+    cadProject?.referenceImage &&
+    !cadProject.referenceImage.dataUrl
+  ) {
+    cadProject = {
+      ...cadProject,
+      referenceImage: existingLocal.cadProject.referenceImage,
+    };
+  }
+  return store.upsertLocalProject(dbPath, {
+    slug: detail.slug,
+    username: detail.username ?? existingLocal?.username ?? '',
+    pin: existingLocal?.pin ?? '',
+    homeName: detail.homeName || existingLocal?.homeName || detail.slug,
+    customerName: detail.customerName || existingLocal?.customerName || detail.homeName || detail.slug,
+    address: meta.address ?? existingLocal?.address ?? '',
+    phone: meta.phone ?? existingLocal?.phone ?? '',
+    phone2: meta.phone2 ?? existingLocal?.phone2 ?? '',
+    notes: meta.notes ?? existingLocal?.notes ?? '',
+    stage: meta.stage ?? existingLocal?.stage ?? 'cad',
+    hardwareProfile: meta.hardwareProfile ?? existingLocal?.hardwareProfile ?? 'universal',
+    quoteConfig: meta.quoteConfig !== undefined ? meta.quoteConfig : existingLocal?.quoteConfig ?? null,
+    localHubUrl: detail.localHubUrl ?? existingLocal?.localHubUrl ?? '',
+    remoteHubUrl: detail.remoteHubUrl ?? existingLocal?.remoteHubUrl ?? '',
+    cadProject,
+    aiBlueprint: detail.aiBlueprint || existingLocal?.aiBlueprint || {},
+    homeConfig: detail.homeConfig || existingLocal?.homeConfig || {},
+    hasPin: Boolean(detail.hasPin),
+    updatedAt: Number(detail.updatedAt) || Date.now(),
+  });
+}
+
+async function syncWithCloud() {
+  const { cloudUrl, cloudAdminToken, configured } = getCloudConfig();
+  if (!configured) return { synced: false, error: 'Cloud Admin Token not configured' };
+
+  const store = await getProjectsStore();
+  const dbPath = getProjectsDbPath();
+  try {
+    const res = await fetch(`${cloudUrl}/api/projects`, {
+      headers: { 'X-Admin-Token': cloudAdminToken },
+      signal: AbortSignal.timeout(4500),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return { synced: false, error: data.error || `HTTP ${res.status}` };
+
+    const cloudList = Array.isArray(data.projects) ? data.projects : [];
+    const cloudSlugs = new Set(cloudList.map((c) => c.slug));
+
+    for (const c of cloudList) {
+      const existing = store.getLocalProject(dbPath, c.slug);
+      if (!existing || Number(c.updatedAt || 0) > Number(existing.updatedAt || 0)) {
+        const detail = await fetchCloudProjectDetail(c.slug);
+        if (detail && detail.slug) {
+          mergeCloudDetailIntoLocal(store, dbPath, detail, existing);
+        }
+      }
+    }
+
+    const localProjects = store.readLocalProjects(dbPath);
+    for (const lp of localProjects) {
+      if (!cloudSlugs.has(lp.slug)) {
+        const full = store.getLocalProject(dbPath, lp.slug);
+        if (full) await pushProjectToCloud(full, full.pin || '0000');
+      }
+    }
+    return { synced: true, count: Math.max(cloudList.length, localProjects.length) };
+  } catch (err) {
+    return { synced: false, error: err?.message || 'Offline' };
+  }
+}
+
 // ==================== Project Management IPC ====================
 
 ipcMain.handle('projects:list', async () => {
+  await syncWithCloud();
   const store = await getProjectsStore();
   return store.readLocalProjects(getProjectsDbPath());
 });
 
 ipcMain.handle('projects:get', async (_evt, slug) => {
   const store = await getProjectsStore();
-  return store.getLocalProject(getProjectsDbPath(), slug);
+  const dbPath = getProjectsDbPath();
+  const existing = store.getLocalProject(dbPath, slug);
+  const detail = await fetchCloudProjectDetail(slug);
+  if (detail && detail.slug && (!existing || Number(detail.updatedAt || 0) >= Number(existing.updatedAt || 0))) {
+    mergeCloudDetailIntoLocal(store, dbPath, detail, existing);
+  }
+  const proj = store.getLocalProject(dbPath, slug);
+  if (!proj) return null;
+  return { ...proj, hasPin: proj.hasPin ?? Boolean(proj.pin) };
 });
 
 ipcMain.handle('projects:create', async (_evt, payload) => {
@@ -453,12 +652,14 @@ ipcMain.handle('projects:create', async (_evt, payload) => {
     slug,
     username,
     pin,
+    hasPin: true,
     homeName: displayName,
     customerName: displayName,
     phone: String(payload?.phone || '').trim(),
     phone2: String(payload?.phone2 || '').trim(),
     address: String(payload?.address || '').trim(),
     notes: String(payload?.notes || '').trim(),
+    remoteHubUrl: String(payload?.remoteHubUrl || '').trim(),
     hardwareProfile: String(payload?.hardwareProfile || 'universal').trim(),
     stage: 'survey',
     cadProject,
@@ -490,7 +691,9 @@ ipcMain.handle('projects:create', async (_evt, payload) => {
     }
   }
 
-  return store.getLocalProject(dbPath, slug);
+  const fullCreated = store.getLocalProject(dbPath, slug);
+  await pushProjectToCloud(fullCreated, pin);
+  return fullCreated;
 });
 
 ipcMain.handle('projects:save', async (_evt, payload) => {
@@ -508,18 +711,21 @@ ipcMain.handle('projects:save', async (_evt, payload) => {
     payload.username !== undefined
       ? store.sanitizeUsername(payload.username) || store.nextCustomerUsername(dbPath)
       : existing?.username || store.nextCustomerUsername(dbPath);
-  const pin = payload.pin !== undefined ? String(payload.pin).trim() || '0000' : existing?.pin || '0000';
+  const explicitPin = typeof payload.pin === 'string' ? payload.pin.trim() : '';
+  const storedPin = explicitPin || existing?.pin || (existing?.hasPin ? '' : '0000');
 
   store.upsertLocalProject(dbPath, {
     slug,
     username,
-    pin,
+    pin: storedPin,
+    hasPin: Boolean(storedPin || existing?.hasPin),
     homeName: displayName,
     customerName: String(payload.customerName ?? displayName).trim(),
     phone: payload.phone ?? existing?.phone ?? '',
     phone2: payload.phone2 ?? existing?.phone2 ?? '',
     address: payload.address ?? existing?.address ?? '',
     notes: payload.notes ?? existing?.notes ?? '',
+    remoteHubUrl: payload.remoteHubUrl ?? existing?.remoteHubUrl ?? '',
     hardwareProfile: payload.hardwareProfile ?? existing?.hardwareProfile ?? 'universal',
     stage: payload.stage ?? existing?.stage,
     cadProject,
@@ -538,13 +744,15 @@ ipcMain.handle('projects:save', async (_evt, payload) => {
     });
     const existingOwner = hubInstance.store.findUserByEmail(username);
     if (existingOwner) {
-      hubInstance.store.resetUserPassword(existingOwner.userId, pin);
+      if (explicitPin) {
+        hubInstance.store.resetUserPassword(existingOwner.userId, explicitPin);
+      }
       hubInstance.store.assignMembership({ userId: existingOwner.userId, homeId, role: 'owner' });
     } else {
       hubInstance.store.createUser({
         username,
         email: username,
-        password: pin,
+        password: storedPin || '0000',
         role: 'customer',
         displayName,
         homeId,
@@ -553,13 +761,88 @@ ipcMain.handle('projects:save', async (_evt, payload) => {
     }
   }
 
-  return { ok: true, project: store.getLocalProject(dbPath, slug) };
+  const savedProj = store.getLocalProject(dbPath, slug);
+  const cloudRes = await pushProjectToCloud(savedProj, explicitPin);
+  return {
+    ok: true,
+    project: savedProj,
+    cloudSynced: cloudRes.ok,
+    cloudError: cloudRes.error || null,
+  };
 });
 
 ipcMain.handle('projects:delete', async (_evt, slug) => {
   const store = await getProjectsStore();
   const deleted = store.deleteLocalProject(getProjectsDbPath(), slug);
+  await deleteProjectFromCloud(slug);
   return { ok: deleted };
+});
+
+ipcMain.handle('cloud:getConfig', () => {
+  const { cloudUrl, cloudAdminToken, configured } = getCloudConfig();
+  return {
+    cloudUrl,
+    hasToken: Boolean(cloudAdminToken),
+    configured,
+  };
+});
+
+ipcMain.handle('cloud:saveConfig', async (_evt, cfg) => {
+  const patch = {};
+  if (typeof cfg?.cloudUrl === 'string' && cfg.cloudUrl.trim()) {
+    patch.cloudUrl = cfg.cloudUrl.trim().replace(/\/+$/, '');
+  }
+  if (typeof cfg?.cloudAdminToken === 'string' && cfg.cloudAdminToken.trim()) {
+    patch.cloudAdminToken = cfg.cloudAdminToken.trim();
+  }
+  saveSettings(patch);
+  const syncRes = await syncWithCloud();
+  return { ...getCloudConfig(), cloudAdminToken: undefined, hasToken: Boolean(getCloudConfig().cloudAdminToken), syncRes };
+});
+
+ipcMain.handle('cloud:syncNow', async () => syncWithCloud());
+
+ipcMain.handle('cloud:exportBackup', async () => {
+  const { cloudUrl, cloudAdminToken, configured } = getCloudConfig();
+  if (!configured) throw new Error('Configure Cloud Admin Token first.');
+  const res = await fetch(`${cloudUrl}/api/backup`, {
+    headers: { 'X-Admin-Token': cloudAdminToken, 'X-Include-Secrets': '1' },
+    signal: AbortSignal.timeout(15000),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+
+  const saveRes = await dialog.showSaveDialog(mainWindow, {
+    title: 'Save Full Cloudflare Backup JSON',
+    defaultPath: `aura_cloud_backup_${new Date().toISOString().slice(0, 10)}.json`,
+    filters: [{ name: 'JSON Backup', extensions: ['json'] }],
+  });
+  if (saveRes.canceled || !saveRes.filePath) return { canceled: true };
+  fs.writeFileSync(saveRes.filePath, JSON.stringify(data, null, 2), 'utf-8');
+  return { canceled: false, outPath: saveRes.filePath, count: (data.projects || []).length };
+});
+
+ipcMain.handle('cloud:restoreBackup', async () => {
+  const { cloudUrl, cloudAdminToken, configured } = getCloudConfig();
+  if (!configured) throw new Error('Configure Cloud Admin Token first.');
+  const openRes = await dialog.showOpenDialog(mainWindow, {
+    title: 'Restore Cloudflare Backup JSON',
+    properties: ['openFile'],
+    filters: [{ name: 'JSON Backup', extensions: ['json'] }],
+  });
+  if (openRes.canceled || !openRes.filePaths[0]) return { canceled: true };
+
+  const raw = JSON.parse(fs.readFileSync(openRes.filePaths[0], 'utf-8'));
+  const res = await fetch(`${cloudUrl}/api/backup`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Admin-Token': cloudAdminToken },
+    body: JSON.stringify(raw),
+    signal: AbortSignal.timeout(20000),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  await syncWithCloud();
+  return { canceled: false, restored: data.restored || 0 };
 });
 
 ipcMain.handle('projects:importFile', async () => {
@@ -625,6 +908,9 @@ ipcMain.handle('projects:importFile', async () => {
 
   store.upsertLocalProject(dbPath, {
     slug,
+    username: store.nextCustomerUsername(dbPath),
+    pin: '0000',
+    hasPin: true,
     homeName,
     customerName: 'Imported Project',
     stage: 'cad',
@@ -634,7 +920,9 @@ ipcMain.handle('projects:importFile', async () => {
     updatedAt: Date.now(),
   });
 
-  return { canceled: false, project: store.getLocalProject(dbPath, slug) };
+  const importedProj = store.getLocalProject(dbPath, slug);
+  await pushProjectToCloud(importedProj, '0000');
+  return { canceled: false, project: importedProj };
 });
 
 // ==================== Hub & Deploy IPC ====================

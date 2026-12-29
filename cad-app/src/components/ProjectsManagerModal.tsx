@@ -200,7 +200,7 @@ export const ProjectsManagerModal: React.FC<ProjectsManagerModalProps> = ({
           localHubUrl: localHubUrl.trim(),
           remoteHubUrl: remoteHubUrl.trim(),
           hubToken: hubToken.trim(),
-          pin: pin.trim() || '0000',
+          pin: pin.trim() || (editingSlug ? '' : '0000'),
           cadProject: safeCadProject,
           aiBlueprint,
         }),
@@ -244,8 +244,8 @@ export const ProjectsManagerModal: React.FC<ProjectsManagerModalProps> = ({
       setHomeName(data.homeName || '');
       setLocalHubUrl(data.localHubUrl || 'ws://192.168.1.50:3000/ws');
       setRemoteHubUrl(data.remoteHubUrl || '');
-      setHubToken(data.hubToken || '');
-      setPin(data.pin || '0000');
+      setHubToken('');
+      setPin('');
       if (data.cadProject && Array.isArray(data.cadProject.layers)) {
         onLoadProject(data.cadProject as BlueprintProject);
       }
@@ -279,7 +279,10 @@ export const ProjectsManagerModal: React.FC<ProjectsManagerModalProps> = ({
 
   const handleExportAllBackup = async () => {
     try {
-      const res = await fetch('/api/backup', { headers: authHeaders(), cache: 'no-store' });
+      const res = await fetch('/api/backup', {
+        headers: { ...authHeaders(), 'X-Include-Secrets': '1' },
+        cache: 'no-store',
+      });
       const data = await res.json();
       if (!res.ok) {
         setStatusMsg({ kind: 'err', text: data.error || 'Backup export failed' });
@@ -488,7 +491,7 @@ export const ProjectsManagerModal: React.FC<ProjectsManagerModalProps> = ({
                   type="text"
                   value={pin}
                   onChange={(e) => setPin(e.target.value)}
-                  placeholder="0000"
+                  placeholder={editingSlug ? 'Keep existing (or type new)' : '0000'}
                   className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 font-mono text-white outline-none focus:border-amber-400"
                 />
               </div>

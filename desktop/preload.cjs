@@ -20,4 +20,11 @@ contextBridge.exposeInMainWorld('auraDesktop', {
     delete: (slug) => ipcRenderer.invoke('projects:delete', slug),
     importFile: () => ipcRenderer.invoke('projects:importFile'),
   },
+  cloud: {
+    getConfig: () => ipcRenderer.invoke('cloud:getConfig'),
+    saveConfig: (cfg) => ipcRenderer.invoke('cloud:saveConfig', cfg),
+    syncNow: () => ipcRenderer.invoke('cloud:syncNow'),
+    exportBackup: () => ipcRenderer.invoke('cloud:exportBackup'),
+    restoreBackup: () => ipcRenderer.invoke('cloud:restoreBackup'),
+  },
 });

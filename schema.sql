@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS projects (
   cad_project_json TEXT NOT NULL,
   ai_blueprint_json TEXT NOT NULL,
   home_config_json TEXT NOT NULL,
+  studio_meta_json TEXT NOT NULL DEFAULT '{}',
   updated_at INTEGER NOT NULL
 );
 

@@ -1,12 +1,14 @@
 import {
   PagesEnv,
   ProjectRow,
-  constantTimeEqual,
   ensureProjectsSchema,
+  hashPin,
   isAuthorizedAdmin,
+  isHashedPin,
   jsonResponse,
   requireAdminResponse,
   sanitizeSlug,
+  verifyPin,
 } from '../_shared';
 
 export const onRequestGet = async (context: {
@@ -40,8 +42,9 @@ export const onRequestGet = async (context: {
 
   // Accept customer PIN strictly via header (never via URL query string).
   const providedPin = (request.headers.get('X-Home-Pin') || '').trim();
+  const pinOk = adminMode || !row.pin || (await verifyPin(providedPin, row.pin));
 
-  if (!adminMode && row.pin && !constantTimeEqual(providedPin, row.pin)) {
+  if (!pinOk) {
     return jsonResponse(
       {
         requiresPin: true,
@@ -51,6 +54,15 @@ export const onRequestGet = async (context: {
       },
       200
     );
+  }
+
+  // Upgrade any legacy plaintext PIN in D1 to PBKDF2 transparently upon verification
+  if (!adminMode && row.pin && !isHashedPin(row.pin)) {
+    const upgradedHash = await hashPin(row.pin);
+    await env.DB.prepare('UPDATE projects SET pin = ? WHERE slug = ?')
+      .bind(upgradedHash, row.slug)
+      .run()
+      .catch(() => {});
   }
 
   const aiBlueprint = JSON.parse(row.ai_blueprint_json || '{}');
@@ -73,9 +85,13 @@ export const onRequestGet = async (context: {
   };
 
   if (adminMode) {
-    payload.pin = row.pin;
     payload.hasHubSecret = Boolean(row.hub_token);
     payload.cadProject = JSON.parse(row.cad_project_json || '{}');
+    try {
+      payload.studioMeta = JSON.parse(row.studio_meta_json || '{}');
+    } catch {
+      payload.studioMeta = {};
+    }
   }
 
   return jsonResponse(payload, 200);

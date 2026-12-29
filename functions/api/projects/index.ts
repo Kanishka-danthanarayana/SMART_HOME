@@ -2,6 +2,7 @@ import {
   PagesEnv,
   ProjectRow,
   ensureProjectsSchema,
+  hashPin,
   jsonResponse,
   requireAdminResponse,
   sanitizeSlug,
@@ -17,20 +18,29 @@ export const onRequestGet = async (context: { request: Request; env: PagesEnv })
 
   await ensureProjectsSchema(env.DB);
   const { results } = await env.DB.prepare(
-    `SELECT slug, username, customer_name, home_name, local_hub_url, remote_hub_url, pin, updated_at
+    `SELECT slug, username, customer_name, home_name, local_hub_url, remote_hub_url, pin, studio_meta_json, updated_at
      FROM projects ORDER BY updated_at DESC`
   ).all<Omit<ProjectRow, 'hub_token' | 'cad_project_json' | 'ai_blueprint_json' | 'home_config_json'>>();
 
-  const projects = (results || []).map((r) => ({
-    slug: r.slug,
-    username: r.username || '',
-    customerName: r.customer_name,
-    homeName: r.home_name,
-    localHubUrl: r.local_hub_url,
-    remoteHubUrl: r.remote_hub_url,
-    hasPin: Boolean(r.pin),
-    updatedAt: r.updated_at,
-  }));
+  const projects = (results || []).map((r) => {
+    let studioMeta: Record<string, unknown> = {};
+    try {
+      studioMeta = JSON.parse(r.studio_meta_json || '{}') as Record<string, unknown>;
+    } catch {
+      studioMeta = {};
+    }
+    return {
+      slug: r.slug,
+      username: r.username || '',
+      customerName: r.customer_name,
+      homeName: r.home_name,
+      localHubUrl: r.local_hub_url,
+      remoteHubUrl: r.remote_hub_url,
+      hasPin: Boolean(r.pin),
+      studioMeta,
+      updatedAt: r.updated_at,
+    };
+  });
 
   return jsonResponse({ projects });
 };
@@ -68,16 +78,27 @@ export const onRequestPost = async (context: { request: Request; env: PagesEnv }
   const localHubUrl = String(body.localHubUrl || '').trim();
   const remoteHubUrl = String(body.remoteHubUrl || '').trim();
   const hubToken = String(body.hubToken || '').trim();
-  const pin = String(body.pin || '').trim();
+  const rawPin = String(body.pin ?? '').trim();
+  const existingRow = await env.DB.prepare('SELECT pin FROM projects WHERE slug = ?')
+    .bind(slug)
+    .first<{ pin?: string }>();
+  const storedPin = rawPin
+    ? await hashPin(rawPin)
+    : existingRow
+    ? ''
+    : await hashPin('0000');
   const cadProjectJson = JSON.stringify(body.cadProject || {});
   const aiBlueprintJson = JSON.stringify(body.aiBlueprint || {});
   const homeConfigJson = JSON.stringify(body.homeConfig || {});
+  const studioMetaJson = JSON.stringify(
+    body.studioMeta && typeof body.studioMeta === 'object' ? body.studioMeta : {}
+  );
 
   await env.DB.prepare(
     `INSERT INTO projects (
       slug, username, customer_name, home_name, local_hub_url, remote_hub_url,
-      hub_token, pin, cad_project_json, ai_blueprint_json, home_config_json, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      hub_token, pin, cad_project_json, ai_blueprint_json, home_config_json, studio_meta_json, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(slug) DO UPDATE SET
       username = CASE WHEN excluded.username != '' THEN excluded.username ELSE projects.username END,
       customer_name = excluded.customer_name,
@@ -85,10 +106,11 @@ export const onRequestPost = async (context: { request: Request; env: PagesEnv }
       local_hub_url = excluded.local_hub_url,
       remote_hub_url = excluded.remote_hub_url,
       hub_token = CASE WHEN excluded.hub_token != '' THEN excluded.hub_token ELSE projects.hub_token END,
-      pin = excluded.pin,
+      pin = CASE WHEN excluded.pin != '' THEN excluded.pin ELSE projects.pin END,
       cad_project_json = excluded.cad_project_json,
       ai_blueprint_json = excluded.ai_blueprint_json,
       home_config_json = excluded.home_config_json,
+      studio_meta_json = CASE WHEN excluded.studio_meta_json != '{}' THEN excluded.studio_meta_json ELSE projects.studio_meta_json END,
       updated_at = excluded.updated_at`
   )
     .bind(
@@ -99,10 +121,11 @@ export const onRequestPost = async (context: { request: Request; env: PagesEnv }
       localHubUrl,
       remoteHubUrl,
       hubToken,
-      pin,
+      storedPin,
       cadProjectJson,
       aiBlueprintJson,
       homeConfigJson,
+      studioMetaJson,
       updatedAt
     )
     .run();
