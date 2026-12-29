@@ -194,6 +194,7 @@
       }
       .card-grid { max-width: 1020px; width: 100%; margin: 0 auto; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 16px; }
       .card {
+        min-width: 0; max-width: 100%;
         background: var(--panel); border: 1px solid var(--border-subtle); border-radius: 14px;
         padding: 18px; display: flex; flex-direction: column; gap: 12px;
       }
@@ -311,8 +312,9 @@
       @media (max-width: 980px) {
         .deploy-step-split { grid-template-columns: 1fr; }
         #screen-workspace header { flex-wrap: wrap; padding: 8px 12px; gap: 8px; }
-        .ws-left { flex: 1; min-width: 0; }
-        .ws-right { margin-left: auto; }
+        .ws-left { flex: 1 1 0; min-width: 0; overflow: hidden; }
+        .ws-title { flex: 1; min-width: 0; max-width: none; }
+        .ws-right { margin-left: auto; flex-shrink: 0; }
         .step-tabs { order: 3; width: 100%; padding-bottom: 2px; -webkit-overflow-scrolling: touch; }
       }
       @media (max-width: 768px) {
@@ -323,9 +325,10 @@
         .hero h1 { font-size: 20px; }
         .search-box { width: 100%; }
         .pane-scroll { padding: 14px 12px 28px; }
-        .ws-title { max-width: 140px; }
+        .card { padding: 14px; }
       }
       @media (max-width: 640px) {
+        #ws-stage-badge { display: none; }
         .profit-bar { grid-template-columns: 1fr; }
         .deploy-step { grid-template-columns: 1fr; padding: 14px; }
         .pc-actions { flex-wrap: wrap; }
@@ -460,9 +463,9 @@
               <div class="field"><label>Address</label><input id="ov-address" type="text" /></div>
               <div class="field"><label>Telephone Number 1</label><input id="ov-phone1" type="text" placeholder="+94..." /></div>
               <div class="field"><label>Telephone Number 2</label><input id="ov-phone2" type="text" placeholder="+94... (optional)" /></div>
-              <div class="row" style="gap:10px">
-                <div class="field" style="flex:1"><label>Phone App Username</label><input id="ov-username" type="text" placeholder="customer1" /></div>
-                <div class="field" style="flex:1"><label>Password (default: 0000)</label><input id="ov-password" type="text" placeholder="0000" /></div>
+              <div class="row" style="gap:10px; flex-wrap:wrap">
+                <div class="field" style="flex:1; min-width:160px"><label>Phone App Username</label><input id="ov-username" type="text" placeholder="customer1" /></div>
+                <div class="field" style="flex:1; min-width:180px"><label>Password (default: 0000)</label><input id="ov-password" type="text" placeholder="0000" /></div>
               </div>
               <div class="field"><label>Remote Internet Hub Tunnel (Optional, for global control)</label><input id="ov-remote-hub" type="text" placeholder="wss://home1.yourdomain.com/ws" /></div>
               <p style="font-size:11px">Saves directly to Cloudflare D1 so any PC or phone works from anywhere. Customers log in with Username &amp; Password (default <code>0000</code>).</p>
@@ -505,7 +508,7 @@
                   <h2>Equipment List &amp; Customer Quotation</h2>
                   <p id="quote-subtitle">Calculated automatically from this project's 2D CAD smart devices.</p>
                 </div>
-                <div class="row">
+                <div class="row" style="flex-wrap:wrap">
                   <select id="q-currency" style="width:90px">
                     <option value="LKR">LKR</option>
                     <option value="USD">USD</option>
