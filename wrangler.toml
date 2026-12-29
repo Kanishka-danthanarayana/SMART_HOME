@@ -8,7 +8,7 @@ pages_build_output_dir = "./dist"
 [[d1_databases]]
 binding = "DB"
 database_name = "aura-smart-home-db"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+database_id = "6044d0a5-fd9b-4854-9018-9e2cabeef185"
 
 # Set ADMIN_TOKEN as a secret in Cloudflare Pages Settings -> Environment Variables
 # (never commit real secrets into wrangler.toml).
