@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ArrowLeft,
   Layers,
   Moon,
   PowerOff,
@@ -22,6 +23,7 @@ import { LuxuryHome3D } from './components/LuxuryHome3D';
 import { ControlPanel } from './components/ControlPanel';
 import { InstallerModal } from './components/InstallerModal';
 import { BeforeInstallPromptEvent, InstallAppModal } from './components/InstallAppModal';
+import { LandingPortal } from './components/LandingPortal';
 import { useSmartHomeBridge } from './hooks/useSmartHomeBridge';
 import { DeviceType, FloorLevel, ViewMode } from './types';
 
@@ -68,12 +70,15 @@ export function App() {
   const [installerOpen, setInstallerOpen] = useState(false);
   const [installModalOpen, setInstallModalOpen] = useState(() => {
     try {
+      return new URLSearchParams(window.location.search).get('download') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [demo3dOpen, setDemo3dOpen] = useState(() => {
+    try {
       const p = new URLSearchParams(window.location.search);
-      if (p.get('download') === '1') return true;
-      const isNativeShell =
-        window.location.protocol === 'capacitor:' ||
-        (window.location.hostname === 'localhost' && !window.location.port);
-      return isNativeShell && !localStorage.getItem('aura_active_home_slug');
+      return p.get('demo') === '1' || p.get('download') === '1';
     } catch {
       return false;
     }
@@ -103,6 +108,30 @@ export function App() {
       return false;
     }
   })();
+
+  const isEmbeddedIframe = (() => {
+    try {
+      return window.parent !== window;
+    } catch {
+      return false;
+    }
+  })();
+
+  const hasCadHash = (() => {
+    try {
+      return window.location.hash.startsWith('#cad=');
+    } catch {
+      return false;
+    }
+  })();
+
+  const showLandingPortal =
+    !customerSlug &&
+    !isLockedCustomerApp &&
+    !hasCadHash &&
+    !isEmbeddedIframe &&
+    !authUser &&
+    !demo3dOpen;
 
   const [pendingDeviceTemplate, setPendingDeviceTemplate] = useState<{
     name: string;
@@ -144,17 +173,40 @@ export function App() {
       {/* Subtle Ambient Champagne & Obsidian Radial Glow */}
       <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_32%_22%,rgba(232,199,135,0.10),transparent_52%),radial-gradient(circle_at_80%_80%,rgba(56,189,248,0.05),transparent_45%)]" />
 
-      {/* Top Luxury Header Bar */}
-      <header className="relative z-20 flex items-center justify-between px-3 md:px-7 py-2.5 md:py-3 border-b border-[#e8c787]/15 bg-[#08090e]/80 backdrop-blur-2xl">
-        <div className="flex items-center gap-2.5 md:gap-3 min-w-0">
-          <div className="w-8 h-8 md:w-9 md:h-9 shrink-0 rounded-xl bg-gradient-to-br from-gold-300 to-gold-600 flex items-center justify-center text-[#07080d] font-serif font-bold text-base md:text-lg shadow-[0_0_20px_rgba(229,184,105,0.35)]">
-            A
-          </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h1 className="font-serif text-base sm:text-lg md:text-2xl tracking-wide text-stone-100 leading-none truncate">
-                {config.homeName}
-              </h1>
+      {showLandingPortal ? (
+        <LandingPortal
+          hasPinPrompt={Boolean(pinPrompt)}
+          onTryDemo={() => setDemo3dOpen(true)}
+          onOpenSignIn={() => {
+            setLoginError(null);
+            setSignInOpen(true);
+          }}
+          onLinkHome={linkHomeFromCode}
+        />
+      ) : (
+        <>
+          {/* Top Luxury Header Bar */}
+          <header className="relative z-20 flex items-center justify-between gap-2 px-2.5 sm:px-4 md:px-7 py-2.5 md:py-3 border-b border-[#e8c787]/15 bg-[#08090e]/80 backdrop-blur-2xl">
+            <div className="flex items-center gap-2 md:gap-3 flex-1 min-w-0 overflow-hidden">
+              {demo3dOpen && !customerSlug && !isLockedCustomerApp && (
+                <button
+                  type="button"
+                  onClick={() => setDemo3dOpen(false)}
+                  className="shrink-0 inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/10 border border-white/10 text-xs text-stone-200 transition"
+                  title="Back to AURA Portal"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Portal</span>
+                </button>
+              )}
+              <div className="w-8 h-8 md:w-9 md:h-9 shrink-0 rounded-xl bg-gradient-to-br from-gold-300 to-gold-600 flex items-center justify-center text-[#07080d] font-serif font-bold text-base md:text-lg shadow-[0_0_20px_rgba(229,184,105,0.35)]">
+                A
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+                  <h1 className="font-serif text-sm sm:text-lg md:text-2xl tracking-wide text-stone-100 leading-none truncate">
+                    {config.homeName}
+                  </h1>
               <button
                 type="button"
                 onClick={reconnectNow}
@@ -187,8 +239,8 @@ export function App() {
         </div>
 
         {/* Right Telemetry, Install App & Installer Button */}
-        <div className="flex items-center gap-2 shrink-0">
-          <div className="flex items-center gap-1.5 px-2.5 md:px-3 py-1.5 rounded-xl bg-white/[0.04] border border-white/[0.07]">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="hidden sm:flex items-center gap-1.5 px-2.5 md:px-3 py-1.5 rounded-xl bg-white/[0.04] border border-white/[0.07]">
             <Zap className="w-3.5 h-3.5 text-gold-400" />
             <span className="text-[11px] md:text-xs font-medium text-stone-200">{activeWatts} W</span>
           </div>
@@ -458,6 +510,8 @@ export function App() {
         onClearPrompt={() => setDeferredPrompt(null)}
         onLinkHome={linkHomeFromCode}
       />
+        </>
+      )}
 
       {/* Customer Hub Sign-In Modal */}
       {signInOpen && (

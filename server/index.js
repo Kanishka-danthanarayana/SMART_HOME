@@ -202,6 +202,18 @@ export function createAuraServer(options = {}) {
 
   const server = http.createServer(async (req, res) => {
     try {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization, X-Admin-Token, X-Home-Pin, X-Session-Token, X-Include-Secrets'
+      );
+      if (req.method === 'OPTIONS') {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+
       const urlObj = new URL(req.url || '/', 'http://localhost');
       const safePath = urlObj.pathname;
 
@@ -669,7 +681,15 @@ export function createAuraServer(options = {}) {
 
       if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
         const ext = path.extname(candidate);
-        res.writeHead(200, { 'Content-Type': MIME_TYPES[ext] || 'application/octet-stream' });
+        const stat = fs.statSync(candidate);
+        res.writeHead(200, {
+          'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+          'Content-Length': stat.size,
+        });
+        if (req.method === 'HEAD') {
+          res.end();
+          return;
+        }
         fs.createReadStream(candidate).pipe(res);
         return;
       }

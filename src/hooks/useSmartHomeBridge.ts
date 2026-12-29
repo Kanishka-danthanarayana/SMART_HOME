@@ -416,6 +416,11 @@ export function useSmartHomeBridge() {
           setActiveHomeId(targetHome);
           localStorage.setItem(ACTIVE_HOME_ID_KEY, targetHome);
           sessionStorage.setItem(ACTIVE_HOME_ID_KEY, targetHome);
+          const homeMeta = data.homes.find((h) => h.homeId === targetHome);
+          if (!customerSlug && homeMeta?.projectSlug) {
+            localStorage.setItem(ACTIVE_HOME_SLUG_KEY, homeMeta.projectSlug);
+            setCustomerSlug(homeMeta.projectSlug);
+          }
           connectBackendWs(targetHome, authToken);
         }
       })
@@ -454,6 +459,11 @@ export function useSmartHomeBridge() {
           setActiveHomeId(firstHome);
           localStorage.setItem(ACTIVE_HOME_ID_KEY, firstHome);
           sessionStorage.setItem(ACTIVE_HOME_ID_KEY, firstHome);
+          const chosenMeta = homes.find((h) => h.homeId === firstHome);
+          if (!customerSlug && chosenMeta?.projectSlug) {
+            localStorage.setItem(ACTIVE_HOME_SLUG_KEY, chosenMeta.projectSlug);
+            setCustomerSlug(chosenMeta.projectSlug);
+          }
           setConfig((prev) => ({ ...prev, homeId: firstHome, hubMode: 'home_assistant' }));
           connectBackendWs(firstHome, data.token);
         }
@@ -1004,16 +1014,34 @@ export function useSmartHomeBridge() {
           const u = new URL(targetSlug);
           cloudBase = u.origin;
           targetSlug = u.searchParams.get('home') || targetSlug;
-          localStorage.setItem(CLOUD_ORIGIN_KEY, cloudBase);
         }
       } catch {
         // ignore
       }
       targetSlug = targetSlug.trim().toLowerCase().replace(/[^a-z0-9-_]/g, '');
       if (!targetSlug) return false;
+      const ok = await fetchCustomerProject(targetSlug, pin, cloudBase || undefined);
+      if (!ok) return false;
+      if (cloudBase) {
+        localStorage.setItem(CLOUD_ORIGIN_KEY, cloudBase);
+      }
       localStorage.setItem(ACTIVE_HOME_SLUG_KEY, targetSlug);
       setCustomerSlug(targetSlug);
-      return fetchCustomerProject(targetSlug, pin, cloudBase || undefined);
+      try {
+        const isNativeShell =
+          window.location.protocol === 'capacitor:' ||
+          (window.location.hostname === 'localhost' && !window.location.port);
+        if (!isNativeShell) {
+          window.history.replaceState(
+            null,
+            '',
+            `/?home=${encodeURIComponent(targetSlug)}&app=1`
+          );
+        }
+      } catch {
+        // ignore history errors
+      }
+      return true;
     },
     [fetchCustomerProject]
   );
@@ -1039,8 +1067,16 @@ export function useSmartHomeBridge() {
     mixedContentBlocked,
     lastEvent,
     pinPrompt,
-    submitPin: (pin: string) =>
-      pinPrompt ? fetchCustomerProject(pinPrompt.slug, pin) : Promise.resolve(false),
+    submitPin: async (pin: string) => {
+      if (!pinPrompt) return false;
+      const slug = pinPrompt.slug;
+      const ok = await fetchCustomerProject(slug, pin);
+      if (ok) {
+        localStorage.setItem(ACTIVE_HOME_SLUG_KEY, slug);
+        setCustomerSlug(slug);
+      }
+      return ok;
+    },
     login,
     logout,
     selectHome,
