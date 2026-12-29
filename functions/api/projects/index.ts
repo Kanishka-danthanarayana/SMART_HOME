@@ -87,12 +87,47 @@ export const onRequestPost = async (context: { request: Request; env: PagesEnv }
     : existingRow
     ? ''
     : await hashPin('0000');
-  const cadProjectJson = JSON.stringify(body.cadProject || {});
-  const aiBlueprintJson = JSON.stringify(body.aiBlueprint || {});
+  const cadObj = (body.cadProject && typeof body.cadProject === 'object' ? body.cadProject : {}) as Record<string, unknown>;
+  const bpObj = (body.aiBlueprint && typeof body.aiBlueprint === 'object' ? body.aiBlueprint : {}) as Record<string, unknown>;
+  const rawMeta = (body.studioMeta && typeof body.studioMeta === 'object' ? body.studioMeta : {}) as Record<string, unknown>;
+  const cadLines = Array.isArray(cadObj.lines) ? (cadObj.lines as Array<Record<string, unknown>>) : [];
+  const cadLayers = Array.isArray(cadObj.layers)
+    ? (cadObj.layers as Array<Record<string, unknown>>)
+    : Array.isArray(bpObj.layers)
+    ? (bpObj.layers as Array<Record<string, unknown>>)
+    : [];
+  const cadDevs = Array.isArray(cadObj.devices)
+    ? (cadObj.devices as Array<Record<string, unknown>>)
+    : Array.isArray(bpObj.smartDevices)
+    ? (bpObj.smartDevices as Array<Record<string, unknown>>)
+    : [];
+  const computedWallCount =
+    cadLines.length > 0
+      ? cadLines.filter((l) => l.kind === 'wall').length
+      : Array.isArray(bpObj.walls)
+      ? bpObj.walls.length
+      : Number(rawMeta.wallCount || 0);
+  const computedFloorCount = cadLayers.length
+    ? cadLayers.filter((l) => l.kind === 'floor').length
+    : Number(rawMeta.floorCount || 0);
+  const computedDeviceCount = cadDevs.length || Number(rawMeta.deviceCount || 0);
+  const computedInstalledCount = cadDevs.length
+    ? cadDevs.filter((d) => d.installationStatus === 'installed').length
+    : Number(rawMeta.installedDeviceCount || 0);
+
+  const mergedMeta = {
+    ...rawMeta,
+    floorCount: computedFloorCount,
+    wallCount: computedWallCount,
+    deviceCount: computedDeviceCount,
+    installedDeviceCount: computedInstalledCount,
+    stage: rawMeta.stage || (computedWallCount > 0 || computedDeviceCount > 0 ? 'cad' : 'survey'),
+  };
+
+  const cadProjectJson = JSON.stringify(cadObj);
+  const aiBlueprintJson = JSON.stringify(bpObj);
   const homeConfigJson = JSON.stringify(body.homeConfig || {});
-  const studioMetaJson = JSON.stringify(
-    body.studioMeta && typeof body.studioMeta === 'object' ? body.studioMeta : {}
-  );
+  const studioMetaJson = JSON.stringify(mergedMeta);
 
   await env.DB.prepare(
     `INSERT INTO projects (

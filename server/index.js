@@ -743,6 +743,8 @@ export function createAuraServer(options = {}) {
 
       const fallback = safePath.startsWith('/cad')
         ? path.join(distDir, 'cad', 'index.html')
+        : safePath.startsWith('/studio')
+        ? path.join(distDir, 'studio', 'index.html')
         : path.join(distDir, 'index.html');
 
       if (fs.existsSync(fallback)) {

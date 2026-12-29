@@ -37,11 +37,13 @@ export const LandingPortal: React.FC<LandingPortalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [localApkExists, setLocalApkExists] = useState(false);
 
+  const isNativeShell =
+    typeof window !== 'undefined' &&
+    (window.location.protocol === 'capacitor:' ||
+      (window.location.hostname === 'localhost' && !window.location.port));
+
   useEffect(() => {
     document.title = 'AURA Smart Home — 3D Digital Twin & Automation';
-    const isNativeShell =
-      window.location.protocol === 'capacitor:' ||
-      (window.location.hostname === 'localhost' && !window.location.port);
     if (isNativeShell) return;
     fetch('/downloads/aura-smart-home.apk', { method: 'HEAD' })
       .then((res) => {
@@ -49,7 +51,7 @@ export const LandingPortal: React.FC<LandingPortalProps> = ({
         setLocalApkExists(res.ok && !ct.includes('text/html'));
       })
       .catch(() => setLocalApkExists(false));
-  }, []);
+  }, [isNativeShell]);
 
   const handleOpenHome = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -103,6 +105,15 @@ export const LandingPortal: React.FC<LandingPortalProps> = ({
               <PenTool className="w-3.5 h-3.5 text-gold-300" />
               <span>CAD Studio</span>
             </a>
+            {!isNativeShell && (
+              <a
+                href="/studio/"
+                className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/[0.05] hover:bg-gold-400/15 border border-white/10 hover:border-gold-400/35 text-xs font-medium text-gold-200 transition"
+              >
+                <Building2 className="w-3.5 h-3.5 text-gold-300" />
+                <span>Installer Studio</span>
+              </a>
+            )}
             <a
               href={apkHref}
               download={localApkExists ? 'aura-smart-home.apk' : undefined}

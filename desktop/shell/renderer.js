@@ -649,7 +649,9 @@ function exportQuoteCsv() {
 
 function renderHubStatus(status) {
   hubStatus = status;
-  const label = `Hub :${status.port} • ${status.mode === 'real' ? `Real HA (${status.haStatus})` : 'Offline Simulator'}`;
+  const label = status.webMode
+    ? 'Cloudflare D1 • Online'
+    : `Hub :${status.port} • ${status.mode === 'real' ? `Real HA (${status.haStatus})` : 'Offline Simulator'}`;
   document.getElementById('welcome-hub-status').textContent = label;
   document.getElementById('url-local').textContent = status.localUrl;
 
@@ -1003,6 +1005,8 @@ async function refreshCloudBadge(lastSyncRes) {
 
 document.getElementById('btn-cloud-settings').addEventListener('click', async () => {
   const cfg = await api.cloud.getConfig();
+  const urlField = document.getElementById('cloud-url').closest('.field');
+  if (urlField) urlField.style.display = cfg.webMode ? 'none' : 'flex';
   document.getElementById('cloud-url').value = cfg.cloudUrl || 'https://aura-smart-home-642.pages.dev';
   document.getElementById('cloud-token').value = '';
   document.getElementById('modal-cloud').classList.add('open');
@@ -1050,4 +1054,7 @@ document.getElementById('btn-cloud-restore').addEventListener('click', async () 
   renderHubStatus(await api.getStatus());
   await refreshProjectsList();
   await refreshCloudBadge();
+  if (window.__auraWebNeedsAuth) {
+    document.getElementById('btn-cloud-settings').click();
+  }
 })();
