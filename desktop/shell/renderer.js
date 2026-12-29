@@ -161,6 +161,21 @@ function renderProjectsGrid() {
     );
   });
 
+  if (window.__auraWebNeedsAuth && allProjects.length === 0) {
+    const errHtml = window.__auraWebAuthError
+      ? `<p style="color:var(--rose); margin:6px 0 12px">${escapeHtml(window.__auraWebAuthError)}</p>`
+      : `<p style="color:var(--muted); margin:6px 0 14px">Enter your Admin Token once on this device to load all your saved homes, 2D CAD blueprints, and quotes from Cloudflare D1.</p>`;
+    grid.innerHTML = `
+      <div class="empty-state" style="grid-column:1/-1; max-width:520px; margin:12px auto; border-style:solid; border-color:rgba(240,203,120,0.3); background:var(--panel)">
+        <h3 style="margin:0 0 6px; font-size:17px; color:var(--gold)">Admin Sign-In Required</h3>
+        ${errHtml}
+        <button type="button" class="btn btn-gold" id="btn-grid-unlock">Enter Admin Token &amp; Load Projects →</button>
+      </div>`;
+    const unlockBtn = document.getElementById('btn-grid-unlock');
+    if (unlockBtn) unlockBtn.addEventListener('click', () => document.getElementById('btn-cloud-settings').click());
+    return;
+  }
+
   if (filtered.length === 0) {
     grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1">No projects match your filter yet. Click <strong>+ Create New Project</strong> or <strong>Import Existing Blueprint</strong> to get started.</div>`;
     return;
@@ -652,6 +667,8 @@ function renderHubStatus(status) {
   const label = status.webMode
     ? 'Cloudflare D1 • Online'
     : `Hub :${status.port} • ${status.mode === 'real' ? `Real HA (${status.haStatus})` : 'Offline Simulator'}`;
+  const pillHub = document.getElementById('pill-hub-status');
+  if (pillHub && status.webMode) pillHub.style.display = 'none';
   document.getElementById('welcome-hub-status').textContent = label;
   document.getElementById('url-local').textContent = status.localUrl;
 
@@ -988,8 +1005,8 @@ async function refreshCloudBadge(lastSyncRes) {
   const dotEl = document.getElementById('cloud-dot');
   if (!textEl || !dotEl || !api.cloud) return;
   const cfg = await api.cloud.getConfig();
-  if (!cfg.configured) {
-    textEl.textContent = 'Cloud: Setup Needed';
+  if (!cfg.configured || window.__auraWebNeedsAuth) {
+    textEl.textContent = cfg.webMode ? 'Sign In Required' : 'Cloud: Setup Needed';
     dotEl.style.background = '#f59e0b';
     return;
   }
@@ -998,8 +1015,12 @@ async function refreshCloudBadge(lastSyncRes) {
     dotEl.style.background = '#f59e0b';
     return;
   }
-  const host = cfg.cloudUrl.replace(/^https?:\/\//, '');
-  textEl.textContent = `Online: ${host}`;
+  if (cfg.webMode) {
+    textEl.textContent = 'Online: D1 Connected';
+  } else {
+    const host = cfg.cloudUrl.replace(/^https?:\/\//, '');
+    textEl.textContent = `Online: ${host}`;
+  }
   dotEl.style.background = '#34d399';
 }
 
@@ -1007,9 +1028,46 @@ document.getElementById('btn-cloud-settings').addEventListener('click', async ()
   const cfg = await api.cloud.getConfig();
   const urlField = document.getElementById('cloud-url').closest('.field');
   if (urlField) urlField.style.display = cfg.webMode ? 'none' : 'flex';
+  const titleEl = document.getElementById('cloud-modal-title');
+  const descEl = document.getElementById('cloud-modal-desc');
+  const tokenEl = document.getElementById('cloud-token');
+  const submitEl = document.getElementById('btn-cloud-submit');
+  const signoutEl = document.getElementById('btn-cloud-signout');
+  if (cfg.webMode) {
+    if (titleEl) titleEl.textContent = 'Sign In to Online Studio';
+    if (descEl) descEl.textContent = 'Paste your Admin Token once to load your online projects, CAD blueprints, and quotes from Cloudflare D1.';
+    if (submitEl) submitEl.textContent = 'Unlock & Load Projects';
+  } else {
+    if (titleEl) titleEl.textContent = 'Cloudflare Online Sync & Backup';
+    if (descEl) descEl.textContent = 'Every project, quote, survey note, and CAD blueprint syncs directly to your Cloudflare D1 database.';
+    if (submitEl) submitEl.textContent = 'Save & Sync Now';
+  }
+  if (signoutEl) signoutEl.style.display = cfg.webMode && cfg.hasToken ? 'inline-block' : 'none';
+  if (tokenEl) {
+    tokenEl.type = 'password';
+    tokenEl.value = '';
+    tokenEl.placeholder = cfg.hasToken && !window.__auraWebNeedsAuth ? 'Leave blank to keep saved token' : 'Paste your Admin Token';
+  }
+  const toggleBtn = document.getElementById('btn-cloud-toggle');
+  if (toggleBtn) toggleBtn.textContent = 'Show';
   document.getElementById('cloud-url').value = cfg.cloudUrl || 'https://aura-smart-home-642.pages.dev';
-  document.getElementById('cloud-token').value = '';
+  const toastEl = document.getElementById('toast-cloud');
+  if (toastEl) toastEl.className = 'toast';
   document.getElementById('modal-cloud').classList.add('open');
+  setTimeout(() => tokenEl && tokenEl.focus(), 60);
+});
+document.getElementById('btn-cloud-toggle').addEventListener('click', () => {
+  const tokenEl = document.getElementById('cloud-token');
+  const toggleBtn = document.getElementById('btn-cloud-toggle');
+  if (!tokenEl || !toggleBtn) return;
+  tokenEl.type = tokenEl.type === 'password' ? 'text' : 'password';
+  toggleBtn.textContent = tokenEl.type === 'password' ? 'Show' : 'Hide';
+});
+document.getElementById('btn-cloud-signout').addEventListener('click', async () => {
+  await api.cloud.saveConfig({ clearToken: true });
+  await refreshProjectsList();
+  await refreshCloudBadge();
+  document.getElementById('modal-cloud').classList.remove('open');
 });
 document.getElementById('btn-cloud-cancel').addEventListener('click', () => {
   document.getElementById('modal-cloud').classList.remove('open');
@@ -1023,9 +1081,10 @@ document.getElementById('form-cloud-settings').addEventListener('submit', async 
   await refreshCloudBadge(res.syncRes);
   if (res.syncRes?.synced) {
     await refreshProjectsList();
-    showToast('toast-cloud', `Synced with Cloudflare D1 (${res.syncRes.count} projects).`);
-    setTimeout(() => document.getElementById('modal-cloud').classList.remove('open'), 900);
+    showToast('toast-cloud', `Unlocked! Loaded ${res.syncRes.count} project(s).`);
+    setTimeout(() => document.getElementById('modal-cloud').classList.remove('open'), 700);
   } else {
+    await refreshProjectsList();
     showToast('toast-cloud', res.syncRes?.error || 'Could not sync with Cloudflare', true);
   }
 });

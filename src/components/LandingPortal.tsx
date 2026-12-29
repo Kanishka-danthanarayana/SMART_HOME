@@ -89,7 +89,7 @@ export const LandingPortal: React.FC<LandingPortalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
               onClick={onTryDemo}
@@ -100,18 +100,19 @@ export const LandingPortal: React.FC<LandingPortalProps> = ({
             </button>
             <a
               href="/cad/"
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/[0.05] hover:bg-white/10 border border-white/10 text-xs font-medium text-stone-200 transition"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl bg-white/[0.05] hover:bg-white/10 border border-white/10 text-xs font-medium text-stone-200 transition"
             >
               <PenTool className="w-3.5 h-3.5 text-gold-300" />
-              <span>CAD Studio</span>
+              <span className="hidden sm:inline">CAD Studio</span>
+              <span className="sm:hidden">CAD</span>
             </a>
             {!isNativeShell && (
               <a
                 href="/studio/"
-                className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/[0.05] hover:bg-gold-400/15 border border-white/10 hover:border-gold-400/35 text-xs font-medium text-gold-200 transition"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl bg-white/[0.05] hover:bg-gold-400/15 border border-white/10 hover:border-gold-400/35 text-xs font-medium text-gold-200 transition"
               >
                 <Building2 className="w-3.5 h-3.5 text-gold-300" />
-                <span>Installer Studio</span>
+                <span><span className="hidden md:inline">Installer </span>Studio</span>
               </a>
             )}
             <a

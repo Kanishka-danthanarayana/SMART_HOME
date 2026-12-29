@@ -8,7 +8,7 @@
 
   function getAdminToken() {
     try {
-      return (localStorage.getItem(ADMIN_TOKEN_KEY) || '').trim();
+      return (localStorage.getItem(ADMIN_TOKEN_KEY) || '').replace(/^["'\s]+|["'\s]+$/g, '');
     } catch {
       return '';
     }
@@ -16,7 +16,8 @@
 
   function setAdminToken(tok) {
     try {
-      if (tok) localStorage.setItem(ADMIN_TOKEN_KEY, tok.trim());
+      const clean = String(tok || '').replace(/^["'\s]+|["'\s]+$/g, '');
+      if (clean) localStorage.setItem(ADMIN_TOKEN_KEY, clean);
       else localStorage.removeItem(ADMIN_TOKEN_KEY);
     } catch {
       // ignore
@@ -209,6 +210,7 @@
 
   window.__auraWebStudioMode = true;
   window.__auraWebNeedsAuth = false;
+  window.__auraWebAuthError = '';
 
   window.auraDesktop = {
     isWeb: true,
@@ -277,15 +279,19 @@
       list: async () => {
         if (!getAdminToken()) {
           window.__auraWebNeedsAuth = true;
+          window.__auraWebAuthError = '';
           return [];
         }
         const res = await fetch('/api/projects', { headers: authHeaders(), cache: 'no-store' });
         if (res.status === 401 || res.status === 503) {
+          const err = await res.json().catch(() => ({}));
           window.__auraWebNeedsAuth = true;
+          window.__auraWebAuthError = err.error || `HTTP ${res.status}`;
           return [];
         }
         const data = await res.json();
         window.__auraWebNeedsAuth = false;
+        window.__auraWebAuthError = '';
         return (data.projects || []).map((p) => {
           const meta = p.studioMeta && typeof p.studioMeta === 'object' ? p.studioMeta : {};
           return {
@@ -483,17 +489,26 @@
       }),
 
       saveConfig: async (cfg) => {
+        if (cfg?.clearToken) {
+          setAdminToken('');
+          window.__auraWebNeedsAuth = true;
+          window.__auraWebAuthError = '';
+          return { cloudUrl: window.location.origin, hasToken: false, syncRes: { synced: false, signedOut: true } };
+        }
         if (typeof cfg?.cloudAdminToken === 'string' && cfg.cloudAdminToken.trim()) {
-          setAdminToken(cfg.cloudAdminToken.trim());
+          setAdminToken(cfg.cloudAdminToken);
         }
         const tok = getAdminToken();
         if (!tok) {
-          return { cloudUrl: window.location.origin, hasToken: false, syncRes: { synced: false, error: 'Enter Admin Token' } };
+          window.__auraWebNeedsAuth = true;
+          return { cloudUrl: window.location.origin, hasToken: false, syncRes: { synced: false, error: 'Please paste your Admin Token.' } };
         }
         try {
           const res = await fetch('/api/projects', { headers: authHeaders(), cache: 'no-store' });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) {
+            window.__auraWebNeedsAuth = true;
+            window.__auraWebAuthError = data.error || `HTTP ${res.status}`;
             return {
               cloudUrl: window.location.origin,
               hasToken: true,
@@ -501,6 +516,7 @@
             };
           }
           window.__auraWebNeedsAuth = false;
+          window.__auraWebAuthError = '';
           return {
             cloudUrl: window.location.origin,
             hasToken: true,

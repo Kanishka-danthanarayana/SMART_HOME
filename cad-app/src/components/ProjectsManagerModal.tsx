@@ -615,6 +615,8 @@ export const ProjectsManagerModal: React.FC<ProjectsManagerModalProps> = ({
                 <div className="p-8 text-center rounded-xl border border-dashed border-slate-800 text-slate-400 text-xs">
                   {loading
                     ? 'Loading customer projects...'
+                    : statusMsg?.kind === 'err'
+                    ? 'Enter your Admin Key in the top-right box to view saved cloud projects.'
                     : 'No customer projects saved yet. Fill the form on the left and click Save to publish Customer 1.'}
                 </div>
               ) : (
