@@ -1,9 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Building2,
   Cpu,
   Download,
+  Eye,
+  EyeOff,
   Home,
   Layers,
   Lightbulb,
@@ -45,13 +47,34 @@ export const LandingPortal: React.FC<LandingPortalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [localApkExists, setLocalApkExists] = useState(false);
 
-  // Interactive 3D Hero Showcase state (self-contained so visitors feel it immediately)
+  // Interactive Customer 1 3D Showcase state
   const [demoDevices, setDemoDevices] = useState<SmartDevice[]>(() => DEFAULT_HOME_CONFIG.devices);
-  const [viewMode, setViewMode] = useState<ViewMode>('all');
+  const [viewMode, setViewMode] = useState<ViewMode>('exploded');
+  const [hideRoofs, setHideRoofs] = useState(true);
   const [timeOfDay, setTimeOfDay] = useState<'day' | 'night'>('night');
   const [autoRotate, setAutoRotate] = useState(true);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
-  const [heroHint, setHeroHint] = useState('Drag 360° • Tap any light inside');
+  const [heroHint, setHeroHint] = useState('Tap floor or bulb to control');
+
+  const floorLayers = useMemo(
+    () =>
+      [...(DEFAULT_HOME_CONFIG.cadBlueprint.layers || [])]
+        .filter((l) => l.kind === 'floor')
+        .sort((a, b) => a.elevationMeters - b.elevationMeters),
+    []
+  );
+
+  const activeFloorIndex: number | null = viewMode.startsWith('floor:')
+    ? Number(viewMode.slice(6))
+    : null;
+
+  const visibleDemoDevices = useMemo(
+    () =>
+      activeFloorIndex === null
+        ? demoDevices
+        : demoDevices.filter((d) => d.floor === activeFloorIndex),
+    [demoDevices, activeFloorIndex]
+  );
 
   const isNativeShell =
     typeof window !== 'undefined' &&
@@ -82,6 +105,7 @@ export const LandingPortal: React.FC<LandingPortalProps> = ({
   };
 
   const handleToggleDemoDevice = (deviceId: string) => {
+    setSelectedDeviceId(deviceId);
     setDemoDevices((prev) =>
       prev.map((d) => {
         if ((d.deviceId || d.id) !== deviceId) return d;
@@ -92,22 +116,33 @@ export const LandingPortal: React.FC<LandingPortalProps> = ({
     );
   };
 
-  const handleScenePreset = (preset: 'showcase' | 'evening' | 'off') => {
+  const handleSelectFloor = (idx: number | 'all' | 'exploded') => {
+    if (idx === 'all') {
+      setViewMode('all');
+      setHeroHint('Full 2-Story Architecture');
+    } else if (idx === 'exploded') {
+      setViewMode('exploded');
+      setHeroHint('Exploded View — Both Floors Open');
+    } else {
+      setViewMode(`floor:${idx}` as ViewMode);
+      const fname = floorLayers[idx]?.name || `Floor ${idx + 1}`;
+      setHeroHint(`${fname} — Tap any glowing bulb`);
+    }
+  };
+
+  const handleScenePreset = (preset: 'all_on' | 'showcase' | 'off') => {
     if (preset === 'showcase') {
       setTimeOfDay('day');
-      setViewMode('all');
-      setDemoDevices((prev) =>
-        prev.map((d) => ({ ...d, on: d.type === 'light' || d.type === 'strip' }))
-      );
-      setHeroHint('Showcase Daylight • Lights On');
-    } else if (preset === 'evening') {
+      setDemoDevices((prev) => prev.map((d) => ({ ...d, on: true })));
+      setHeroHint('Showcase Daylight • All Lights On');
+    } else if (preset === 'all_on') {
       setTimeOfDay('night');
       setDemoDevices((prev) => prev.map((d) => ({ ...d, on: true })));
-      setHeroHint('Evening Glow • All Devices On');
+      setHeroHint('Evening Mode • All Lights On');
     } else {
       setTimeOfDay('night');
       setDemoDevices((prev) => prev.map((d) => ({ ...d, on: false })));
-      setHeroHint('All Devices Off');
+      setHeroHint('All Lights Off');
     }
   };
 
@@ -132,7 +167,7 @@ export const LandingPortal: React.FC<LandingPortalProps> = ({
                 AURA <span className="text-gold-300">3D</span>
               </h1>
               <p className="text-[10px] sm:text-[11px] text-stone-400 mt-0.5 truncate">
-                Offline Smart Home Platform
+                Smart Home 3D OS
               </p>
             </div>
           </div>
@@ -181,36 +216,34 @@ export const LandingPortal: React.FC<LandingPortalProps> = ({
       </header>
 
       {/* Main Content */}
-      <main className="relative z-10 max-w-7xl mx-auto px-3 sm:px-6 py-5 sm:py-8 space-y-6 sm:space-y-8">
+      <main className="relative z-10 max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-5 sm:space-y-6">
         {/* Punchy First-Look Headline Row */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
-          <div className="space-y-1.5">
-            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-gold-400/10 border border-gold-400/30 text-[11px] font-medium text-gold-200">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              <span>Interactive 3D Sample — Drag &amp; Tap Lights Below</span>
-            </div>
-            <h2 className="font-serif text-2xl sm:text-4xl lg:text-5xl text-stone-100 leading-[1.08] tracking-tight">
-              Any Floor Plan, Live in{' '}
-              <span className="text-[#f3d48a]">Interactive 3D</span>.
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-2">
+          <div>
+            <h2 className="font-serif text-2xl sm:text-4xl lg:text-[42px] text-stone-100 leading-[1.08] tracking-tight">
+              Control Your Entire Home in{' '}
+              <span className="text-[#f3d48a]">Live 3D</span>.
             </h2>
           </div>
-          <p className="text-xs sm:text-sm text-stone-400 md:text-right max-w-md">
-            Offline Home Wi-Fi control · Remote encrypted access ·{' '}
-            <span className="text-emerald-300 font-semibold">$0/month cloud fees</span>
+          <p className="text-xs sm:text-sm text-stone-400 md:text-right">
+            Tap any floor or bulb · Offline Home Wi-Fi ·{' '}
+            <span className="text-emerald-300 font-semibold">$0/mo fees</span>
           </p>
         </div>
 
-        {/* Hero Stage: Live 3D Villa (Left/Top) + Compact Customer Portal (Right) */}
-        <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-          {/* Embedded Live Interactive 3D House */}
-          <div className="lg:col-span-8 flex flex-col">
-            <div className="relative flex-1 min-h-[320px] sm:min-h-[420px] lg:min-h-[470px] rounded-2xl overflow-hidden border border-gold-400/25 bg-[#07080d] shadow-[0_24px_80px_rgba(0,0,0,0.7)]">
+        {/* Hero Stage: Interactive Customer 1 3D Villa + Instant Floor & Bulb Controls */}
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5 items-stretch">
+          {/* Interactive 3D Showcase + Integrated Mobile/Desktop Control Dock */}
+          <div className="lg:col-span-8 flex flex-col luxury-glass rounded-2xl overflow-hidden border border-gold-400/30 shadow-[0_24px_80px_rgba(0,0,0,0.75)]">
+            {/* 3D Viewport */}
+            <div className="relative w-full h-[310px] sm:h-[400px] lg:h-[440px] bg-[#07080d]">
               <LuxuryHome3D
                 cadBlueprint={DEFAULT_HOME_CONFIG.cadBlueprint}
                 devices={demoDevices}
                 viewMode={viewMode}
                 timeOfDay={timeOfDay}
                 autoRotate={autoRotate}
+                hideRoofs={hideRoofs}
                 selectedDeviceId={selectedDeviceId}
                 installerMode={false}
                 activeInstallFloor={0}
@@ -220,60 +253,91 @@ export const LandingPortal: React.FC<LandingPortalProps> = ({
               />
 
               {/* Top HUD inside 3D Viewport */}
-              <div className="pointer-events-none absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
-                <div className="px-3 py-1.5 rounded-full luxury-glass text-[11px] text-stone-200 flex items-center gap-2 max-w-[65%] truncate">
+              <div className="pointer-events-none absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2">
+                <div className="px-3 py-1 rounded-full luxury-glass text-[11px] text-stone-200 flex items-center gap-2 max-w-[58%] truncate">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0 animate-pulse" />
                   <span className="truncate">{heroHint}</span>
                 </div>
 
                 <div className="pointer-events-auto flex items-center gap-1.5">
-                  <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full luxury-glass text-[11px] font-medium text-gold-200">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full luxury-glass text-[11px] font-medium text-gold-200">
                     <Zap className="w-3 h-3 text-gold-300" />
-                    {activeCount} On · {activeWatts} W
+                    {activeCount}/{demoDevices.length} · {activeWatts} W
                   </span>
                   <button
                     type="button"
                     onClick={onTryDemo}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-gold-400 hover:bg-gold-300 text-[#07080d] text-[11px] font-semibold shadow-lg transition"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-gold-400 hover:bg-gold-300 text-[#07080d] text-[11px] font-semibold shadow-lg transition"
                     title="Open Full Screen 3D Experience"
                   >
                     <Maximize2 className="w-3 h-3" />
-                    <span>Full Screen</span>
+                    <span className="hidden sm:inline">Full Screen</span>
                   </button>
                 </div>
               </div>
+            </div>
 
-              {/* Bottom Interactive Dock inside 3D Viewport */}
-              <div className="pointer-events-none absolute bottom-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2">
-                <div className="pointer-events-auto flex items-center gap-1 p-1 rounded-xl luxury-glass overflow-x-auto no-scrollbar max-w-full">
+            {/* Integrated Control Bar: Floors + Scenes + Live Tappable Bulbs (Always Visible on Mobile & Desktop!) */}
+            <div className="bg-[#0a0c14]/95 border-t border-gold-400/20 p-2.5 sm:p-3 space-y-2.5">
+              {/* Row 1: Individual Floor Selector + Roof + Day/Night + Scenes */}
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <div className="flex flex-wrap items-center gap-1">
                   <button
                     type="button"
-                    onClick={() => setViewMode('all')}
-                    className={`shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition ${
+                    onClick={() => handleSelectFloor('all')}
+                    className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition ${
                       viewMode === 'all'
-                        ? 'bg-gold-400 text-[#090a0f] font-semibold'
-                        : 'text-stone-300 hover:bg-white/10'
+                        ? 'bg-gold-400 text-[#090a0f]'
+                        : 'bg-white/[0.06] text-stone-300 hover:bg-white/10'
                     }`}
                   >
-                    <Building2 className="w-3 h-3" />
-                    <span>3-Story</span>
+                    All
                   </button>
                   <button
                     type="button"
-                    onClick={() => setViewMode('exploded')}
-                    className={`shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition ${
+                    onClick={() => handleSelectFloor('exploded')}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition ${
                       viewMode === 'exploded'
-                        ? 'bg-gold-400 text-[#090a0f] font-semibold'
-                        : 'text-stone-300 hover:bg-white/10'
+                        ? 'bg-gold-400 text-[#090a0f]'
+                        : 'bg-white/[0.06] text-stone-300 hover:bg-white/10'
                     }`}
                   >
-                    <Layers className="w-3 h-3" />
-                    <span>Explode</span>
+                    <Layers className="w-3 h-3" /> Explode
                   </button>
+                  {floorLayers.map((fl, idx) => (
+                    <button
+                      key={fl.id}
+                      type="button"
+                      onClick={() => handleSelectFloor(idx)}
+                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition ${
+                        viewMode === `floor:${idx}`
+                          ? 'bg-gold-400 text-[#090a0f]'
+                          : 'bg-white/[0.06] text-stone-200 hover:bg-white/10'
+                      }`}
+                    >
+                      {fl.name.replace(/\s*Floor$/i, '')}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => setHideRoofs((v) => !v)}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition ${
+                      !hideRoofs
+                        ? 'bg-sky-500/20 text-sky-200 border border-sky-400/35'
+                        : 'bg-white/[0.05] text-stone-400 hover:bg-white/10'
+                    }`}
+                    title="Show or hide roof slabs"
+                  >
+                    {hideRoofs ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                    <span>Roof</span>
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1">
                   <button
                     type="button"
                     onClick={() => setTimeOfDay((t) => (t === 'night' ? 'day' : 'night'))}
-                    className={`shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition ${
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition ${
                       timeOfDay === 'day'
                         ? 'bg-sky-400/20 text-sky-200 border border-sky-400/35'
                         : 'bg-indigo-500/20 text-indigo-200 border border-indigo-400/30'
@@ -293,41 +357,70 @@ export const LandingPortal: React.FC<LandingPortalProps> = ({
                   </button>
                   <button
                     type="button"
+                    onClick={() => handleScenePreset('all_on')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-gold-400/20 hover:bg-gold-400/35 text-gold-200 border border-gold-400/35 text-[11px] font-semibold transition"
+                  >
+                    <Lightbulb className="w-3 h-3" /> All On
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleScenePreset('off')}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 border border-rose-400/30 text-[11px] font-semibold transition"
+                  >
+                    <PowerOff className="w-3 h-3" /> Off
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setAutoRotate((v) => !v)}
-                    className={`shrink-0 p-1.5 rounded-lg text-[11px] transition ${
+                    className={`p-1.5 rounded-lg transition ${
                       autoRotate
                         ? 'bg-gold-400/20 text-gold-300'
-                        : 'text-stone-400 hover:bg-white/10'
+                        : 'bg-white/[0.05] text-stone-400 hover:bg-white/10'
                     }`}
                     title="Auto Rotate"
                   >
                     <RotateCw className="w-3.5 h-3.5" />
                   </button>
                 </div>
+              </div>
 
-                <div className="pointer-events-auto flex items-center gap-1 p-1 rounded-xl luxury-glass">
-                  <button
-                    type="button"
-                    onClick={() => handleScenePreset('evening')}
-                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-gold-400/15 hover:bg-gold-400/30 text-gold-200 text-[11px] font-medium transition"
-                  >
-                    <Lightbulb className="w-3 h-3" /> All On
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleScenePreset('showcase')}
-                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-stone-200 text-[11px] font-medium transition"
-                  >
-                    <Sun className="w-3 h-3 text-amber-300" /> Showcase
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleScenePreset('off')}
-                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 text-[11px] font-medium transition"
-                  >
-                    <PowerOff className="w-3 h-3" /> Off
-                  </button>
-                </div>
+              {/* Row 2: Instant One-Tap Smart Bulb Strip (Works directly on Mobile & Minimized View!) */}
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                <span className="shrink-0 text-[10px] uppercase tracking-wider font-semibold text-gold-300/90 px-1.5">
+                  Bulbs ({visibleDemoDevices.filter((d) => d.on).length}/{visibleDemoDevices.length})
+                </span>
+                {visibleDemoDevices.map((dev) => {
+                  const id = dev.deviceId || dev.id;
+                  const isSel = selectedDeviceId === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => handleToggleDemoDevice(id)}
+                      className={`shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-medium border transition ${
+                        dev.on
+                          ? 'bg-gold-400/20 border-gold-400/60 text-gold-100 shadow-[0_0_14px_rgba(229,184,105,0.22)]'
+                          : 'bg-white/[0.04] border-white/10 text-stone-400 hover:bg-white/10'
+                      } ${isSel ? 'ring-1 ring-gold-300' : ''}`}
+                    >
+                      <Lightbulb
+                        className={`w-3.5 h-3.5 ${
+                          dev.on ? 'text-gold-300 fill-gold-300/40' : 'text-stone-500'
+                        }`}
+                      />
+                      <span>{dev.name}</span>
+                      <span
+                        className={`text-[9px] px-1.5 py-0.5 rounded-full font-bold ${
+                          dev.on
+                            ? 'bg-gold-400 text-[#07080d]'
+                            : 'bg-white/10 text-stone-400'
+                        }`}
+                      >
+                        {dev.on ? 'ON' : 'OFF'}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -344,7 +437,7 @@ export const LandingPortal: React.FC<LandingPortalProps> = ({
                     Open My Smart Home
                   </h3>
                   <p className="text-[11px] text-stone-400">
-                    Try demo login <code className="text-gold-300">customer1</code> /{' '}
+                    Try customer login <code className="text-gold-300">customer1</code> /{' '}
                     <code className="text-gold-300">0000</code>
                   </p>
                 </div>
@@ -415,7 +508,7 @@ export const LandingPortal: React.FC<LandingPortalProps> = ({
               </div>
             </div>
 
-            {/* Compact Value Highlights for LinkedIn / Clients */}
+            {/* Compact Value Highlights */}
             <div className="luxury-glass rounded-2xl p-4 border border-white/10 space-y-3">
               <div className="grid grid-cols-3 gap-2 text-center">
                 <div className="p-2.5 rounded-xl bg-black/35 border border-white/[0.06]">
@@ -455,7 +548,7 @@ export const LandingPortal: React.FC<LandingPortalProps> = ({
           </div>
         </section>
 
-        {/* Minimal 3-Step Strip */}
+        {/* Compact 3-Step Architecture Strip */}
         <section className="grid grid-cols-1 md:grid-cols-3 gap-3 pb-4">
           <div className="luxury-glass rounded-2xl p-4 border border-white/10 flex items-center gap-3.5">
             <div className="w-9 h-9 shrink-0 rounded-xl bg-gold-400/15 border border-gold-400/30 flex items-center justify-center text-gold-300">

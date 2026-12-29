@@ -13,7 +13,7 @@ cad-app/dist/
 .dev.vars
 server/projects-db.json
 projects-db.json
-data/
+/data/
 shared/sync/hub-state.json
 shared/sync/projects-db.json
 *.hub-bundle.json

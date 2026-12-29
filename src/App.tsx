@@ -68,6 +68,7 @@ export function App() {
   const [viewMode, setViewMode] = useState<ViewMode>('all');
   const [timeOfDay, setTimeOfDay] = useState<'day' | 'night'>('night');
   const [autoRotate, setAutoRotate] = useState<boolean>(false);
+  const [hideRoofs, setHideRoofs] = useState<boolean>(false);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
   const [installerOpen, setInstallerOpen] = useState(false);
   const [installModalOpen, setInstallModalOpen] = useState(() => {
@@ -359,6 +360,7 @@ export function App() {
             }
             timeOfDay={timeOfDay}
             autoRotate={autoRotate && !clickToPlaceActive}
+            hideRoofs={hideRoofs}
             selectedDeviceId={selectedDeviceId}
             installerMode={clickToPlaceActive}
             activeInstallFloor={pendingDeviceTemplate.floor}
@@ -446,6 +448,20 @@ export function App() {
                     <span>Nighttime</span>
                   </>
                 )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setHideRoofs((v) => !v)}
+                className={`shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition ${
+                  hideRoofs
+                    ? 'bg-gold-400/20 text-gold-300 border border-gold-400/35'
+                    : 'text-stone-300 hover:bg-white/10'
+                }`}
+                title="Hide or show roofs to see interior lights"
+              >
+                <Home className="w-3.5 h-3.5" />
+                <span>{hideRoofs ? 'Show Roof' : 'Cut Roof'}</span>
               </button>
 
               <button

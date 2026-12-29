@@ -57,6 +57,7 @@ interface LuxuryHome3DProps {
   viewMode: ViewMode;
   timeOfDay: 'day' | 'night';
   autoRotate: boolean;
+  hideRoofs?: boolean;
   selectedDeviceId: string | null;
   installerMode: boolean;
   activeInstallFloor: FloorLevel;
@@ -92,6 +93,7 @@ export const LuxuryHome3D: React.FC<LuxuryHome3DProps> = ({
   viewMode,
   timeOfDay,
   autoRotate,
+  hideRoofs = false,
   selectedDeviceId,
   installerMode,
   activeInstallFloor,
@@ -106,6 +108,7 @@ export const LuxuryHome3D: React.FC<LuxuryHome3DProps> = ({
     viewMode,
     timeOfDay,
     autoRotate,
+    hideRoofs,
     selectedDeviceId,
     installerMode,
     activeInstallFloor,
@@ -118,6 +121,7 @@ export const LuxuryHome3D: React.FC<LuxuryHome3DProps> = ({
     viewMode,
     timeOfDay,
     autoRotate,
+    hideRoofs,
     selectedDeviceId,
     installerMode,
     activeInstallFloor,
@@ -1463,8 +1467,14 @@ export const LuxuryHome3D: React.FC<LuxuryHome3DProps> = ({
       animId = requestAnimationFrame(animate);
       const dt = Math.min(clock.getDelta(), 0.05);
       const elapsed = clock.getElapsedTime();
-      const { viewMode: vm, timeOfDay: tod, autoRotate: ar, devices: devs, selectedDeviceId: selId } =
-        propsRef.current;
+      const {
+        viewMode: vm,
+        timeOfDay: tod,
+        autoRotate: ar,
+        hideRoofs: hr,
+        devices: devs,
+        selectedDeviceId: selId,
+      } = propsRef.current;
 
       const isDay = tod === 'day';
       if (scene.background instanceof THREE.Color) {
@@ -1499,7 +1509,7 @@ export const LuxuryHome3D: React.FC<LuxuryHome3DProps> = ({
         fg.visible = isoIdx === null || idx === isoIdx;
       });
 
-      const showRoofs = vm === 'all' || vm === 'exploded';
+      const showRoofs = !hr && (vm === 'all' || vm === 'exploded');
       roofLayersRef.current.forEach((rl) => {
         const parentTargetY = targetYs[rl.parentFloorIndex] ?? 0;
         const explodeLift =
@@ -1529,9 +1539,9 @@ export const LuxuryHome3D: React.FC<LuxuryHome3DProps> = ({
         } else if (dev.syncState === 'failed' || dev.syncState === 'unavailable') {
           vis.ringMat.color.set('#fb7185');
           vis.ringMat.opacity = isSelected ? 0.9 : 0.65;
-        } else if (dev.installationStatus === 'proposed') {
+        } else if (dev.installationStatus === 'proposed' && !dev.on) {
           vis.ringMat.color.set('#94a3b8');
-          vis.ringMat.opacity = isSelected ? 0.65 : 0.22;
+          vis.ringMat.opacity = isSelected ? 0.72 : 0.34;
         } else {
           vis.ringMat.color.set(
             dev.type === 'ac'
@@ -1543,10 +1553,10 @@ export const LuxuryHome3D: React.FC<LuxuryHome3DProps> = ({
               : '#f0cb78'
           );
           vis.ringMat.opacity = isSelected
-            ? 0.85 + 0.15 * Math.sin(elapsed * 5)
+            ? 0.92 + 0.08 * Math.sin(elapsed * 5)
             : dev.on
-            ? 0.82
-            : 0.14;
+            ? 0.88
+            : 0.34;
         }
 
         if (dev.type === 'light' || dev.type === 'strip') {
@@ -1673,7 +1683,7 @@ export const LuxuryHome3D: React.FC<LuxuryHome3DProps> = ({
       group.position.set(dev.position.x, yPos, dev.position.z);
       group.userData = { deviceId: dev.id };
 
-      const ringGeo = new THREE.RingGeometry(0.24, 0.32, 32);
+      const ringGeo = new THREE.RingGeometry(0.28, 0.4, 32);
       const ringColor =
         dev.type === 'ac'
           ? '#38bdf8'
@@ -1686,7 +1696,7 @@ export const LuxuryHome3D: React.FC<LuxuryHome3DProps> = ({
         color: ringColor,
         side: THREE.DoubleSide,
         transparent: true,
-        opacity: 0.35,
+        opacity: dev.on ? 0.82 : 0.34,
       });
       const ring = new THREE.Mesh(ringGeo, ringMat);
       ring.rotation.x = -Math.PI / 2;
@@ -1811,31 +1821,36 @@ export const LuxuryHome3D: React.FC<LuxuryHome3DProps> = ({
         glow.raycast = () => {};
         group.add(glow);
       } else {
-        // Sleek recessed architectural downlight
+        // Bold glowing architectural smart bulb orb + halo (easy to see & tap on mobile)
         bulbMat = new THREE.MeshStandardMaterial({
-          color: dev.on ? '#fff8dc' : '#383e48',
+          color: dev.on ? '#fff8dc' : '#4b5563',
           emissive: '#ffaa1d',
-          emissiveIntensity: dev.on ? 5.2 : 0,
+          emissiveIntensity: dev.on ? 5.2 : 0.08,
           roughness: 0.18,
+          metalness: 0.15,
         });
         haloMat = new THREE.MeshBasicMaterial({
           color: '#ffd066',
           transparent: true,
-          opacity: dev.on ? 0.76 : 0,
+          opacity: dev.on ? 0.52 : 0,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
           side: THREE.DoubleSide,
         });
         const trim = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.18, 0.185, 0.04, 24),
-          new THREE.MeshStandardMaterial({ color: '#3a3d42', metalness: 0.78, roughness: 0.28 })
+          new THREE.CylinderGeometry(0.2, 0.22, 0.05, 24),
+          new THREE.MeshStandardMaterial({ color: '#d4af37', metalness: 0.78, roughness: 0.28 })
         );
-        trim.position.y = 0.025;
+        trim.position.y = 0.04;
         group.add(trim);
-        const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.032, 24), bulbMat);
-        lens.position.y = 0.008;
-        group.add(lens);
-        const glow = new THREE.Mesh(new THREE.CircleGeometry(0.42, 24), haloMat);
+        const orb = new THREE.Mesh(new THREE.SphereGeometry(0.18, 20, 16), bulbMat);
+        orb.position.y = -0.06;
+        group.add(orb);
+        const orbAura = new THREE.Mesh(new THREE.SphereGeometry(0.36, 16, 12), haloMat);
+        orbAura.position.y = -0.06;
+        orbAura.raycast = () => {};
+        group.add(orbAura);
+        const glow = new THREE.Mesh(new THREE.CircleGeometry(0.48, 24), haloMat);
         glow.rotation.x = Math.PI / 2;
         glow.position.y = -0.02;
         glow.raycast = () => {};
