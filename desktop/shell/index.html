@@ -430,7 +430,11 @@
               <div class="field"><label>Address</label><input id="ov-address" type="text" /></div>
               <div class="field"><label>Telephone Number 1</label><input id="ov-phone1" type="text" placeholder="+94..." /></div>
               <div class="field"><label>Telephone Number 2</label><input id="ov-phone2" type="text" placeholder="+94... (optional)" /></div>
-              <p style="font-size:11px">Universal Plug &amp; Play — deploy later to any Intel PC, Raspberry Pi, or Home Assistant OS hub with zero changes.</p>
+              <div class="row" style="gap:10px">
+                <div class="field" style="flex:1"><label>Phone App Username</label><input id="ov-username" type="text" placeholder="customer1" /></div>
+                <div class="field" style="flex:1"><label>Default Password</label><input id="ov-password" type="text" placeholder="0000" /></div>
+              </div>
+              <p style="font-size:11px">Customers log in with this Username &amp; Password (default <code>0000</code>), then can change it anytime from their phone app.</p>
             </div>
 
             <div class="card">
@@ -699,8 +703,8 @@
                     <div style="padding:10px 12px; border-radius:10px; background:rgba(52,211,153,0.06); border:1px solid rgba(52,211,153,0.24); display:flex; flex-direction:column; gap:8px">
                       <div style="font-size:10.5px; text-transform:uppercase; letter-spacing:0.06em; color:#6ee7b7; font-weight:700">Customer Homeowner Login</div>
                       <div class="row" style="flex-wrap:wrap">
-                        <input id="owner-email" type="email" placeholder="owner@customer.com" style="flex:1; min-width:160px" />
-                        <input id="owner-pass" type="password" placeholder="Password (min 8 chars)" style="flex:1; min-width:150px" />
+                        <input id="owner-email" type="text" placeholder="Username (e.g. customer1)" style="flex:1; min-width:160px" />
+                        <input id="owner-pass" type="text" placeholder="Password (default: 0000)" style="flex:1; min-width:150px" />
                         <button class="btn btn-emerald btn-sm" id="btn-create-owner">Create / Update Login</button>
                       </div>
                       <div id="toast-owner" class="toast"></div>

@@ -22,6 +22,7 @@ export const onRequestGet = async (context: { request: Request; env: PagesEnv })
 
   const projects = (results || []).map((row) => ({
     slug: row.slug,
+    username: row.username || '',
     customerName: row.customer_name,
     homeName: row.home_name,
     localHubUrl: row.local_hub_url,
@@ -57,12 +58,18 @@ export const onRequestPost = async (context: { request: Request; env: PagesEnv }
   for (const item of list) {
     const slug = sanitizeSlug(String(item.slug || item.homeName || ''));
     if (!slug) continue;
+    const username = String(item.username || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]+/g, '')
+      .slice(0, 48);
     await env.DB.prepare(
       `INSERT INTO projects (
-        slug, customer_name, home_name, local_hub_url, remote_hub_url,
+        slug, username, customer_name, home_name, local_hub_url, remote_hub_url,
         hub_token, pin, cad_project_json, ai_blueprint_json, home_config_json, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(slug) DO UPDATE SET
+        username = CASE WHEN excluded.username != '' THEN excluded.username ELSE projects.username END,
         customer_name = excluded.customer_name,
         home_name = excluded.home_name,
         local_hub_url = excluded.local_hub_url,
@@ -76,6 +83,7 @@ export const onRequestPost = async (context: { request: Request; env: PagesEnv }
     )
       .bind(
         slug,
+        username,
         String(item.customerName || ''),
         String(item.homeName || slug),
         String(item.localHubUrl || ''),

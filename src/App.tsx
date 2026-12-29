@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
+  KeyRound,
   Layers,
   Moon,
   PowerOff,
@@ -44,6 +45,7 @@ export function App() {
     submitPin,
     login,
     logout,
+    changeCredentials,
     selectHome,
     linkHomeFromCode,
     connectToHub,
@@ -91,6 +93,13 @@ export function App() {
   const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loginBusy, setLoginBusy] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [currPassInput, setCurrPassInput] = useState('');
+  const [newUserInput, setNewUserInput] = useState('');
+  const [newPassInput, setNewPassInput] = useState('');
+  const [credBusy, setCredBusy] = useState(false);
+  const [credError, setCredError] = useState<string | null>(null);
+  const [credOkMsg, setCredOkMsg] = useState<string | null>(null);
 
   useEffect(() => {
     const handler = (e: Event) => {
@@ -181,7 +190,14 @@ export function App() {
             setLoginError(null);
             setSignInOpen(true);
           }}
-          onLinkHome={linkHomeFromCode}
+          onLinkHome={async (slugOrUrl, password) => {
+            const secret = (password || '0000').trim();
+            const [linkedOk, hubLogin] = await Promise.all([
+              linkHomeFromCode(slugOrUrl, secret),
+              !slugOrUrl.includes('://') ? login(slugOrUrl, secret) : Promise.resolve({ ok: false }),
+            ]);
+            return linkedOk || hubLogin.ok;
+          }}
         />
       ) : (
         <>
@@ -285,14 +301,34 @@ export function App() {
             </button>
           )}
 
+          {(customerSlug || authUser) && (
+            <button
+              type="button"
+              onClick={() => {
+                setCurrPassInput('');
+                setNewUserInput(authUser?.username || '');
+                setNewPassInput('');
+                setCredError(null);
+                setCredOkMsg(null);
+                setAccountOpen(true);
+              }}
+              className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/[0.05] hover:bg-gold-400/20 border border-white/10 hover:border-gold-400/35 text-xs text-stone-200 transition"
+              title="Change your Username & Password"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-gold-300" />
+              <span className="hidden lg:inline">Account</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => setInstallModalOpen(true)}
-            className="flex items-center gap-1.5 px-2.5 md:px-3 py-1.5 md:py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-xs font-medium text-emerald-200 transition"
+            className="flex items-center gap-1.5 px-2 sm:px-3 py-1.5 md:py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-xs font-medium text-emerald-200 transition"
             title="Download / Install Full Offline App & Local/Internet Setup"
           >
             <Download className="w-3.5 h-3.5 text-emerald-300" />
-            <span>Download App</span>
+            <span className="hidden sm:inline">Download App</span>
+            <span className="sm:hidden">Download</span>
           </button>
 
           {!isLockedCustomerApp && (
@@ -550,11 +586,11 @@ export function App() {
             </div>
             <div className="space-y-2.5">
               <input
-                type="email"
+                type="text"
                 required
                 value={loginEmail}
                 onChange={(e) => setLoginEmail(e.target.value)}
-                placeholder="Email address"
+                placeholder="Username or email (e.g. customer1)"
                 className="w-full px-3.5 py-2.5 rounded-xl bg-black/50 border border-white/15 text-sm text-white outline-none focus:border-sky-400"
               />
               <input
@@ -562,7 +598,7 @@ export function App() {
                 required
                 value={loginPassword}
                 onChange={(e) => setLoginPassword(e.target.value)}
-                placeholder="Password"
+                placeholder="Password (default: 0000)"
                 className="w-full px-3.5 py-2.5 rounded-xl bg-black/50 border border-white/15 text-sm text-white outline-none focus:border-sky-400"
               />
             </div>
@@ -573,6 +609,86 @@ export function App() {
               className="w-full py-2.5 rounded-xl bg-sky-400 hover:bg-sky-300 disabled:opacity-50 text-slate-950 font-semibold text-sm transition"
             >
               {loginBusy ? 'Signing In…' : 'Sign In'}
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* Customer Account / Change Username & Password Modal */}
+      {accountOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setCredBusy(true);
+              setCredError(null);
+              setCredOkMsg(null);
+              const res = await changeCredentials({
+                currentPassword: currPassInput.trim(),
+                newUsername: newUserInput.trim(),
+                newPassword: newPassInput.trim(),
+              });
+              setCredBusy(false);
+              if (res.ok) {
+                setCurrPassInput('');
+                setNewPassInput('');
+                setCredOkMsg(
+                  `Updated! Sign in next time with ${res.username || 'your username'} and your new password.`
+                );
+              } else {
+                setCredError(res.error || 'Could not update credentials');
+              }
+            }}
+            className="luxury-glass rounded-2xl w-full max-w-sm p-6 border border-gold-400/30 space-y-4 relative"
+          >
+            <button
+              type="button"
+              onClick={() => setAccountOpen(false)}
+              className="absolute top-3 right-3 p-1.5 rounded-lg text-stone-400 hover:text-white hover:bg-white/10"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            <div className="text-center space-y-1">
+              <div className="w-11 h-11 mx-auto rounded-2xl bg-gold-400/15 border border-gold-400/40 flex items-center justify-center text-gold-300">
+                <KeyRound className="w-5 h-5" />
+              </div>
+              <h2 className="font-serif text-xl text-stone-100">Change Username &amp; Password</h2>
+              <p className="text-xs text-stone-400">
+                Update your default login (default password is <code>0000</code>).
+              </p>
+            </div>
+            <div className="space-y-2.5">
+              <input
+                type="password"
+                required
+                value={currPassInput}
+                onChange={(e) => setCurrPassInput(e.target.value)}
+                placeholder="Current password (e.g. 0000)"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-black/50 border border-white/15 text-sm text-white outline-none focus:border-gold-400"
+              />
+              <input
+                type="text"
+                value={newUserInput}
+                onChange={(e) => setNewUserInput(e.target.value)}
+                placeholder="New username (optional)"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-black/50 border border-white/15 text-sm text-white outline-none focus:border-gold-400"
+              />
+              <input
+                type="password"
+                value={newPassInput}
+                onChange={(e) => setNewPassInput(e.target.value)}
+                placeholder="New password (min 4 chars)"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-black/50 border border-white/15 text-sm text-white outline-none focus:border-gold-400"
+              />
+            </div>
+            {credError && <p className="text-xs text-rose-400">{credError}</p>}
+            {credOkMsg && <p className="text-xs text-emerald-300">{credOkMsg}</p>}
+            <button
+              type="submit"
+              disabled={credBusy || (!newUserInput.trim() && !newPassInput.trim())}
+              className="w-full py-2.5 rounded-xl bg-gold-400 hover:bg-gold-300 disabled:opacity-45 text-slate-950 font-semibold text-sm transition"
+            >
+              {credBusy ? 'Updating…' : 'Save New Login'}
             </button>
           </form>
         </div>

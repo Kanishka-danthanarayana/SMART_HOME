@@ -65,6 +65,7 @@ export interface HomeAssistantEntitySummary {
 
 export interface AuthUserInfo {
   userId: string;
+  username?: string;
   email: string;
   displayName?: string;
   role: string;

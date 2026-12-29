@@ -194,6 +194,7 @@ function renderProjectsGrid() {
             <span><strong>${p.floorCount || 0}</strong> Floors</span>
             <span><strong>${p.wallCount || 0}</strong> Walls</span>
             <span><strong>${p.deviceCount || 0}</strong> Devices (${p.installedDeviceCount || 0} installed)</span>
+            ${p.username ? `<span>Login: <strong>${escapeHtml(p.username)}</strong></span>` : ''}
           </div>
           <div class="pc-actions">
             <span class="pc-time">Updated ${formatDate(p.updatedAt)}</span>
@@ -333,7 +334,13 @@ function renderWorkspaceMeta() {
   document.getElementById('ov-address').value = activeProject.address || '';
   document.getElementById('ov-phone1').value = activeProject.phone || '';
   document.getElementById('ov-phone2').value = activeProject.phone2 || '';
+  document.getElementById('ov-username').value = activeProject.username || '';
+  document.getElementById('ov-password').value = activeProject.pin || '0000';
   document.getElementById('ov-notes').value = activeProject.notes || '';
+  const ownerInput = document.getElementById('owner-email');
+  if (ownerInput) ownerInput.value = activeProject.username || '';
+  const ownerPassInput = document.getElementById('owner-pass');
+  if (ownerPassInput && !ownerPassInput.value) ownerPassInput.value = activeProject.pin || '0000';
 
   document.getElementById('ov-stats').innerHTML = `
     <span><strong>${activeProject.floorCount || 0}</strong> Floors</span>
@@ -365,6 +372,8 @@ async function saveActiveProject(captureCad = true) {
   activeProject.address = document.getElementById('ov-address').value.trim();
   activeProject.phone = document.getElementById('ov-phone1').value.trim();
   activeProject.phone2 = document.getElementById('ov-phone2').value.trim();
+  activeProject.username = document.getElementById('ov-username').value.trim().toLowerCase();
+  activeProject.pin = document.getElementById('ov-password').value.trim() || '0000';
   activeProject.hardwareProfile = 'universal';
   activeProject.notes = document.getElementById('ov-notes').value.trim();
   activeProject.quoteConfig = {

@@ -19,18 +19,20 @@ export const onRequestGet = async (context: {
     return jsonResponse({ error: 'Cloudflare D1 binding "DB" is not configured' }, 503);
   }
 
-  const slug = sanitizeSlug(params.slug || '');
-  if (!slug) {
-    return jsonResponse({ error: 'Invalid project slug' }, 400);
+  const rawId = decodeURIComponent(params.slug || '').trim();
+  const slug = sanitizeSlug(rawId);
+  const uname = rawId.toLowerCase().replace(/[^a-z0-9._-]+/g, '').slice(0, 48);
+  if (!slug && !uname) {
+    return jsonResponse({ error: 'Invalid project slug or username' }, 400);
   }
 
   await ensureProjectsSchema(env.DB);
-  const row = await env.DB.prepare('SELECT * FROM projects WHERE slug = ?')
-    .bind(slug)
+  const row = await env.DB.prepare('SELECT * FROM projects WHERE slug = ? OR LOWER(username) = ?')
+    .bind(slug || rawId, uname || rawId.toLowerCase())
     .first<ProjectRow>();
 
   if (!row) {
-    return jsonResponse({ error: `Project "${slug}" not found` }, 404);
+    return jsonResponse({ error: `Project "${rawId}" not found` }, 404);
   }
 
   const adminMode =
@@ -58,6 +60,7 @@ export const onRequestGet = async (context: {
 
   const payload: Record<string, unknown> = {
     slug: row.slug,
+    username: row.username || '',
     customerName: row.customer_name,
     homeName: row.home_name,
     localHubUrl: row.local_hub_url,

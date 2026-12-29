@@ -16,6 +16,7 @@ export interface PagesEnv {
 
 export interface ProjectRow {
   slug: string;
+  username?: string;
   customer_name: string;
   home_name: string;
   local_hub_url: string;
@@ -102,6 +103,7 @@ export async function ensureProjectsSchema(db: D1DatabaseLike): Promise<void> {
     .prepare(
       `CREATE TABLE IF NOT EXISTS projects (
         slug TEXT PRIMARY KEY,
+        username TEXT NOT NULL DEFAULT '',
         customer_name TEXT NOT NULL DEFAULT '',
         home_name TEXT NOT NULL DEFAULT '',
         local_hub_url TEXT NOT NULL DEFAULT '',
@@ -116,4 +118,9 @@ export async function ensureProjectsSchema(db: D1DatabaseLike): Promise<void> {
     )
     .bind()
     .run();
+  try {
+    await db.prepare(`ALTER TABLE projects ADD COLUMN username TEXT NOT NULL DEFAULT ''`).bind().run();
+  } catch {
+    // Column already exists
+  }
 }

@@ -439,8 +439,12 @@ export function useSmartHomeBridge() {
         const res = await fetch(`${prefix}/api/auth/login`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, password }),
+          body: JSON.stringify({ username: email, email, password }),
         });
+        const ct = res.headers.get('content-type') || '';
+        if (!ct.includes('application/json')) {
+          return { ok: false, error: 'Hub server login unavailable here' };
+        }
         const data = await res.json();
         if (!res.ok) {
           return { ok: false, error: data.error || 'Sign-in failed' };
@@ -1046,6 +1050,86 @@ export function useSmartHomeBridge() {
     [fetchCustomerProject]
   );
 
+  const changeCredentials = useCallback(
+    async ({
+      currentPassword,
+      newUsername,
+      newPassword,
+    }: {
+      currentPassword: string;
+      newUsername?: string;
+      newPassword?: string;
+    }): Promise<{ ok: boolean; error?: string; username?: string }> => {
+      const prefix = getCloudOriginPrefix();
+      let updatedUsername = newUsername?.trim().toLowerCase() || '';
+      let hubOk = false;
+
+      if (authToken) {
+        try {
+          const res = await fetch(`${prefix}/api/auth/change-credentials`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${authToken}`,
+            },
+            body: JSON.stringify({ currentPassword, newUsername, newPassword }),
+          });
+          const ct = res.headers.get('content-type') || '';
+          if (ct.includes('application/json')) {
+            const data = await res.json();
+            if (!res.ok) {
+              return { ok: false, error: data.error || 'Could not update login' };
+            }
+            hubOk = true;
+            if (data.user) {
+              setAuthUser(data.user);
+              updatedUsername = data.user.username || data.user.email || updatedUsername;
+            }
+          }
+        } catch {
+          // Fall through to project credential endpoint if standalone
+        }
+      }
+
+      const identifier = customerSlug || authUser?.username || authUser?.email || '';
+      if (identifier) {
+        try {
+          const res = await fetch(`${prefix}/api/projects/change-credentials`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              identifier,
+              currentPassword,
+              newUsername: newUsername || '',
+              newPassword: newPassword || '',
+            }),
+          });
+          const ct = res.headers.get('content-type') || '';
+          if (ct.includes('application/json')) {
+            const data = await res.json();
+            if (!res.ok && !hubOk) {
+              return { ok: false, error: data.error || 'Could not update login' };
+            }
+            if (res.ok) {
+              if (data.username) updatedUsername = data.username;
+              if (data.slug && newPassword) {
+                sessionStorage.setItem(`aura_home_pin_${data.slug}`, newPassword);
+              }
+            }
+          }
+        } catch {
+          if (!hubOk) return { ok: false, error: 'Could not reach server to update login' };
+        }
+      } else if (!hubOk) {
+        return { ok: false, error: 'Sign in or open your home first to update credentials' };
+      }
+
+      setLastEvent('Account username / password updated');
+      return { ok: true, username: updatedUsername };
+    },
+    [authToken, authUser, customerSlug]
+  );
+
   const resetToDefault = useCallback(() => {
     lastSyncUpdatedAtRef.current = 0;
     suppressNextPushRef.current = false;
@@ -1079,6 +1163,7 @@ export function useSmartHomeBridge() {
     },
     login,
     logout,
+    changeCredentials,
     selectHome,
     linkHomeFromCode,
     connectToHub: () => {

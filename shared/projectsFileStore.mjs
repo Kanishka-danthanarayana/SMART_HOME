@@ -11,6 +11,35 @@ export function sanitizeSlug(raw) {
     .slice(0, 64);
 }
 
+export function sanitizeUsername(raw) {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '')
+    .slice(0, 48);
+}
+
+export function nextCustomerUsername(storePath) {
+  const db = readDb(storePath);
+  const used = new Set(
+    Object.values(db)
+      .map((r) => sanitizeUsername(r?.username || ''))
+      .filter(Boolean)
+  );
+  let i = 1;
+  while (used.has(`customer${i}`)) i++;
+  return `customer${i}`;
+}
+
+export function findProjectBySlugOrUsername(storePath, rawIdentifier) {
+  const db = readDb(storePath);
+  const slug = sanitizeSlug(rawIdentifier);
+  if (slug && db[slug]) return db[slug];
+  const uname = sanitizeUsername(rawIdentifier);
+  if (!uname) return null;
+  return Object.values(db).find((r) => sanitizeUsername(r?.username || '') === uname) || null;
+}
+
 function readDb(storePath) {
   try {
     if (!fs.existsSync(storePath)) return {};
@@ -107,6 +136,7 @@ export function summarizeProjectRow(row) {
   const stats = computeProjectStats(row);
   return {
     slug: row.slug,
+    username: sanitizeUsername(row.username || ''),
     customerName: row.customerName || '',
     homeName: row.homeName || row.slug,
     phone: row.phone || '',
@@ -174,8 +204,12 @@ export function upsertLocalProject(storePath, item) {
   const provisional = { cadProject, aiBlueprint, stage: rawStage };
   const stats = computeProjectStats(provisional);
 
+  const incomingUsername =
+    item.username !== undefined ? sanitizeUsername(item.username) : sanitizeUsername(existing?.username || '');
+
   db[slug] = {
     slug,
+    username: incomingUsername,
     customerName: String(item.customerName ?? existing?.customerName ?? '').trim(),
     homeName: String(item.homeName ?? existing?.homeName ?? slug).trim(),
     phone: String(item.phone ?? existing?.phone ?? '').trim(),
@@ -287,6 +321,7 @@ export async function handleProjectsApiRequest({
         .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
         .map((row) => ({
           slug: row.slug,
+          username: sanitizeUsername(row.username || ''),
           customerName: row.customerName || '',
           homeName: row.homeName || row.slug,
           localHubUrl: row.localHubUrl || '',
@@ -349,19 +384,87 @@ export async function handleProjectsApiRequest({
     return true;
   }
 
+  if (pathname === '/api/projects/change-credentials' && req.method === 'POST') {
+    try {
+      const body = await readBodyJson(req);
+      const identifier = String(body.identifier || body.slug || body.username || '').trim();
+      const currentPassword = String(body.currentPassword ?? body.pin ?? '').trim();
+      const newUsername = sanitizeUsername(body.newUsername ?? '');
+      const newPassword = String(body.newPassword ?? '').trim();
+
+      if (!identifier) {
+        sendJson(res, 400, { error: 'Project or username is required' });
+        return true;
+      }
+      const db = readDb(storePath);
+      const slugMatch = sanitizeSlug(identifier);
+      const unameMatch = sanitizeUsername(identifier);
+      const row =
+        (slugMatch && db[slugMatch]) ||
+        Object.values(db).find((r) => sanitizeUsername(r?.username || '') === unameMatch) ||
+        null;
+      if (!row) {
+        sendJson(res, 404, { error: 'Customer project not found' });
+        return true;
+      }
+      const storedPin = String(row.pin || '').trim();
+      const effectivePin = storedPin || '0000';
+      if (!constantTimeEqual(currentPassword, effectivePin)) {
+        sendJson(res, 401, { error: 'Current password is incorrect' });
+        return true;
+      }
+      if (newUsername && newUsername.length < 3) {
+        sendJson(res, 400, { error: 'New username must be at least 3 characters' });
+        return true;
+      }
+      if (newUsername) {
+        const collision = Object.values(db).find(
+          (r) => r.slug !== row.slug && sanitizeUsername(r?.username || '') === newUsername
+        );
+        if (collision) {
+          sendJson(res, 409, { error: `Username "${newUsername}" is already taken` });
+          return true;
+        }
+        row.username = newUsername;
+      }
+      if (newPassword) {
+        if (newPassword.length < 4) {
+          sendJson(res, 400, { error: 'New password must be at least 4 characters' });
+          return true;
+        }
+        row.pin = newPassword;
+      }
+      row.updatedAt = Date.now();
+      writeDb(storePath, db);
+      sendJson(res, 200, {
+        ok: true,
+        slug: row.slug,
+        username: row.username || '',
+        hasPin: Boolean(row.pin),
+      });
+    } catch {
+      sendJson(res, 400, { error: 'Invalid request body' });
+    }
+    return true;
+  }
+
   if (pathname.startsWith('/api/projects/')) {
     const rawSlug = decodeURIComponent(pathname.slice('/api/projects/'.length));
     const slug = sanitizeSlug(rawSlug);
-    if (!slug) {
-      sendJson(res, 400, { error: 'Invalid project slug' });
+    const uname = sanitizeUsername(rawSlug);
+    if (!slug && !uname) {
+      sendJson(res, 400, { error: 'Invalid project slug or username' });
       return true;
     }
     const db = readDb(storePath);
 
     if (req.method === 'GET') {
-      const row = db[slug];
+      const row =
+        (slug && db[slug]) ||
+        (uname && Object.values(db).find((r) => sanitizeUsername(r?.username || '') === uname)) ||
+        null;
       if (!row) {
-        sendJson(res, 404, { error: `Project "${slug}" not found` });
+        sendJson(res, 404, { error: `Project "${rawSlug}" not found` });
         return true;
       }
       const adminMode =
@@ -405,6 +508,7 @@ export async function handleProjectsApiRequest({
 
       const payload = {
         slug: row.slug,
+        username: sanitizeUsername(row.username || ''),
         customerName: row.customerName,
         homeName: row.homeName,
         localHubUrl: row.localHubUrl,

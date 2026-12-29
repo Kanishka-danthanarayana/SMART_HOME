@@ -22,6 +22,7 @@ const ADMIN_TOKEN_STORAGE_KEY = 'aura_studio_admin_token';
 
 export interface ProjectSummary {
   slug: string;
+  username?: string;
   customerName: string;
   homeName: string;
   localHubUrl: string;
@@ -77,12 +78,13 @@ export const ProjectsManagerModal: React.FC<ProjectsManagerModalProps> = ({
   // Active customer form state
   const [editingSlug, setEditingSlug] = useState<string>('');
   const [slugInput, setSlugInput] = useState<string>('');
+  const [usernameInput, setUsernameInput] = useState<string>('');
   const [customerName, setCustomerName] = useState<string>('');
   const [homeName, setHomeName] = useState<string>(currentProject.projectName || 'Customer Smart Home');
   const [localHubUrl, setLocalHubUrl] = useState<string>('ws://192.168.1.50:3000/ws');
   const [remoteHubUrl, setRemoteHubUrl] = useState<string>('');
   const [hubToken, setHubToken] = useState<string>('');
-  const [pin, setPin] = useState<string>('');
+  const [pin, setPin] = useState<string>('0000');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   useEffect(() => {
@@ -99,8 +101,14 @@ export const ProjectsManagerModal: React.FC<ProjectsManagerModalProps> = ({
       if (!slugInput && currentProject.projectName && currentProject.projectName !== 'Customer Home Blueprint') {
         setSlugInput(toSlug(currentProject.projectName));
       }
+      if (!usernameInput) {
+        const used = new Set(projects.map((p) => (p.username || '').toLowerCase()).filter(Boolean));
+        let idx = 1;
+        while (used.has(`customer${idx}`)) idx++;
+        setUsernameInput(`customer${idx}`);
+      }
     }
-  }, [isOpen, currentProject.projectName, editingSlug, slugInput]);
+  }, [isOpen, currentProject.projectName, editingSlug, slugInput, usernameInput, projects]);
 
   const authHeaders = useCallback((): Record<string, string> => {
     const h: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -186,12 +194,13 @@ export const ProjectsManagerModal: React.FC<ProjectsManagerModalProps> = ({
         headers: authHeaders(),
         body: JSON.stringify({
           slug: cleanSlug,
+          username: usernameInput.trim().toLowerCase(),
           customerName: customerName.trim() || cleanSlug,
           homeName: homeName.trim() || cleanSlug,
           localHubUrl: localHubUrl.trim(),
           remoteHubUrl: remoteHubUrl.trim(),
           hubToken: hubToken.trim(),
-          pin: pin.trim(),
+          pin: pin.trim() || '0000',
           cadProject: safeCadProject,
           aiBlueprint,
         }),
@@ -230,12 +239,13 @@ export const ProjectsManagerModal: React.FC<ProjectsManagerModalProps> = ({
       }
       setEditingSlug(data.slug);
       setSlugInput(data.slug);
+      setUsernameInput(data.username || '');
       setCustomerName(data.customerName || '');
       setHomeName(data.homeName || '');
       setLocalHubUrl(data.localHubUrl || 'ws://192.168.1.50:3000/ws');
       setRemoteHubUrl(data.remoteHubUrl || '');
       setHubToken(data.hubToken || '');
-      setPin(data.pin || '');
+      setPin(data.pin || '0000');
       if (data.cadProject && Array.isArray(data.cadProject.layers)) {
         onLoadProject(data.cadProject as BlueprintProject);
       }
@@ -449,7 +459,7 @@ export const ProjectsManagerModal: React.FC<ProjectsManagerModalProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
               <div>
                 <label className="text-[11px] text-slate-400 block mb-1">Project Slug / ID</label>
                 <input
@@ -461,14 +471,24 @@ export const ProjectsManagerModal: React.FC<ProjectsManagerModalProps> = ({
                 />
               </div>
               <div>
+                <label className="text-[11px] text-slate-400 block mb-1">Username</label>
+                <input
+                  type="text"
+                  value={usernameInput}
+                  onChange={(e) => setUsernameInput(e.target.value.toLowerCase().replace(/[^a-z0-9._-]+/g, ''))}
+                  placeholder="customer1"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 font-mono text-sky-200 outline-none focus:border-amber-400"
+                />
+              </div>
+              <div>
                 <label className="text-[11px] text-slate-400 block mb-1 flex items-center gap-1">
-                  <Lock className="w-3 h-3 text-slate-400" /> Customer Home PIN (Optional)
+                  <Lock className="w-3 h-3 text-slate-400" /> Password (default 0000)
                 </label>
                 <input
                   type="text"
                   value={pin}
                   onChange={(e) => setPin(e.target.value)}
-                  placeholder="e.g. 4829"
+                  placeholder="0000"
                   className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 font-mono text-white outline-none focus:border-amber-400"
                 />
               </div>
@@ -614,6 +634,11 @@ export const ProjectsManagerModal: React.FC<ProjectsManagerModalProps> = ({
                           <code className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-amber-300">
                             {item.slug}
                           </code>
+                          {item.username && (
+                            <code className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-400/25">
+                              @{item.username}
+                            </code>
+                          )}
                           {item.hasPin && (
                             <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
                               <Lock className="w-2.5 h-2.5" /> PIN

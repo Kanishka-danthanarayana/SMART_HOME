@@ -265,15 +265,16 @@ export function createAuraServer(options = {}) {
           return;
         }
         const body = await readBodyJson(req);
-        const user = store.verifyCredentials(body.email, body.password);
+        const loginIdentifier = String(body.username || body.email || '').trim();
+        const user = store.verifyCredentials(loginIdentifier, body.password);
         if (!user) {
           store.recordAudit({
             actorRole: 'anonymous',
             action: 'auth.login',
-            targetId: String(body.email || '').slice(0, 80),
+            targetId: loginIdentifier.slice(0, 80),
             outcome: 'denied',
           });
-          sendJson(res, 401, { error: 'Invalid email or password' });
+          sendJson(res, 401, { error: 'Invalid username or password' });
           return;
         }
         const session = store.createSession(user.userId);
@@ -312,12 +313,57 @@ export function createAuraServer(options = {}) {
         sendJson(res, 200, {
           user: {
             userId: actor.userId,
+            username: actor.username || actor.email,
             email: actor.email,
             role: actor.role,
             isAdmin: Boolean(actor.isAdmin),
           },
           homes,
         });
+        return;
+      }
+
+      if (safePath === '/api/auth/change-credentials' && req.method === 'POST') {
+        const actor = requireActor(req, res);
+        if (!actor) return;
+        const body = await readBodyJson(req);
+        if (actor.isAdmin && actor.userId === 'admin') {
+          sendJson(res, 400, { error: 'Update ADMIN_TOKEN in .env for installer admin account' });
+          return;
+        }
+        try {
+          const updatedUser = store.updateUserLogin({
+            userId: actor.userId,
+            currentPassword: body.currentPassword,
+            newUsername: body.newUsername || '',
+            newPassword: body.newPassword || '',
+          });
+          // Sync username / PIN on the user's linked project record(s) too
+          const userHomes = store.listHomesForUser(actor.userId);
+          for (const h of userHomes) {
+            if (h.projectSlug) {
+              const existingProj = await import('../shared/projectsFileStore.mjs').then((m) =>
+                m.findProjectBySlugOrUsername(projectsDbPath, h.projectSlug)
+              );
+              if (existingProj) {
+                upsertLocalProject(projectsDbPath, {
+                  ...existingProj,
+                  username: updatedUser.username || existingProj.username || '',
+                  pin: body.newPassword ? String(body.newPassword).trim() : existingProj.pin,
+                });
+              }
+            }
+          }
+          store.recordAudit({
+            actorUserId: actor.userId,
+            actorRole: actor.role,
+            action: 'auth.change_credentials',
+            outcome: 'ok',
+          });
+          sendJson(res, 200, { ok: true, user: updatedUser });
+        } catch (err) {
+          sendJson(res, 400, { error: err instanceof Error ? err.message : 'Failed to update login' });
+        }
         return;
       }
 
@@ -394,7 +440,8 @@ export function createAuraServer(options = {}) {
         const body = await readBodyJson(req);
         try {
           const user = store.createUser({
-            email: body.email,
+            email: body.email || body.username,
+            username: body.username || '',
             password: body.password,
             role: body.role || 'customer',
             displayName: body.displayName || '',

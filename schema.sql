@@ -10,6 +10,7 @@
 
 CREATE TABLE IF NOT EXISTS projects (
   slug TEXT PRIMARY KEY,
+  username TEXT NOT NULL DEFAULT '',
   project_id TEXT,
   home_id TEXT,
   customer_id TEXT,

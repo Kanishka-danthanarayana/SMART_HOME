@@ -447,8 +447,12 @@ ipcMain.handle('projects:create', async (_evt, payload) => {
 
   const cadProject = createBlankCadProject(displayName);
   const aiBlueprint = buildBlueprintFromCad(cadProject);
+  const username = store.sanitizeUsername(payload?.username || '') || store.nextCustomerUsername(dbPath);
+  const pin = String(payload?.pin ?? '0000').trim() || '0000';
   const saved = store.upsertLocalProject(dbPath, {
     slug,
+    username,
+    pin,
     homeName: displayName,
     customerName: displayName,
     phone: String(payload?.phone || '').trim(),
@@ -463,12 +467,27 @@ ipcMain.handle('projects:create', async (_evt, payload) => {
   });
 
   if (hubInstance) {
+    const homeId = `home_${slug}`;
     hubInstance.store.createHome({
-      homeId: `home_${slug}`,
+      homeId,
       displayName,
       projectSlug: slug,
       hardwareType: saved.hardwareProfile,
     });
+    const existingOwner = hubInstance.store.findUserByEmail(username);
+    if (!existingOwner) {
+      hubInstance.store.createUser({
+        username,
+        email: username,
+        password: pin,
+        role: 'customer',
+        displayName,
+        homeId,
+        membershipRole: 'owner',
+      });
+    } else {
+      hubInstance.store.assignMembership({ userId: existingOwner.userId, homeId, role: 'owner' });
+    }
   }
 
   return store.getLocalProject(dbPath, slug);
@@ -485,8 +504,16 @@ ipcMain.handle('projects:save', async (_evt, payload) => {
   const cadProject = payload.cadProject ?? existing?.cadProject ?? createBlankCadProject(displayName);
   const aiBlueprint = payload.aiBlueprint ?? buildBlueprintFromCad(cadProject);
 
+  const username =
+    payload.username !== undefined
+      ? store.sanitizeUsername(payload.username) || store.nextCustomerUsername(dbPath)
+      : existing?.username || store.nextCustomerUsername(dbPath);
+  const pin = payload.pin !== undefined ? String(payload.pin).trim() || '0000' : existing?.pin || '0000';
+
   store.upsertLocalProject(dbPath, {
     slug,
+    username,
+    pin,
     homeName: displayName,
     customerName: String(payload.customerName ?? displayName).trim(),
     phone: payload.phone ?? existing?.phone ?? '',
@@ -500,6 +527,31 @@ ipcMain.handle('projects:save', async (_evt, payload) => {
     quoteConfig: payload.quoteConfig !== undefined ? payload.quoteConfig : existing?.quoteConfig ?? null,
     updatedAt: Date.now(),
   });
+
+  if (hubInstance && username) {
+    const homeId = `home_${slug}`;
+    hubInstance.store.createHome({
+      homeId,
+      displayName,
+      projectSlug: slug,
+      hardwareType: payload.hardwareProfile ?? existing?.hardwareProfile ?? 'universal',
+    });
+    const existingOwner = hubInstance.store.findUserByEmail(username);
+    if (existingOwner) {
+      hubInstance.store.resetUserPassword(existingOwner.userId, pin);
+      hubInstance.store.assignMembership({ userId: existingOwner.userId, homeId, role: 'owner' });
+    } else {
+      hubInstance.store.createUser({
+        username,
+        email: username,
+        password: pin,
+        role: 'customer',
+        displayName,
+        homeId,
+        membershipRole: 'owner',
+      });
+    }
+  }
 
   return { ok: true, project: store.getLocalProject(dbPath, slug) };
 });
@@ -701,13 +753,13 @@ ipcMain.handle('hub:createOwner', async (_evt, payload) => {
   if (!hubInstance) {
     return { ok: false, error: 'AURA Hub server is not running yet.' };
   }
-  const email = String(payload?.email || '').trim().toLowerCase();
-  const password = String(payload?.password || '');
-  if (!email || !email.includes('@')) {
-    return { ok: false, error: 'Enter a valid homeowner email address.' };
+  const email = String(payload?.email || payload?.username || '').trim().toLowerCase();
+  const password = String(payload?.password || '0000');
+  if (!email) {
+    return { ok: false, error: 'Enter a homeowner username (e.g. customer1) or email.' };
   }
-  if (password.length < 8) {
-    return { ok: false, error: 'Password must be at least 8 characters.' };
+  if (password.length < 4) {
+    return { ok: false, error: 'Password must be at least 4 characters.' };
   }
   const projectSlug = String(payload?.projectSlug || '').trim();
   const homeId = projectSlug ? `home_${projectSlug}` : 'home_primary';
@@ -724,9 +776,10 @@ ipcMain.handle('hub:createOwner', async (_evt, payload) => {
   if (existing) {
     hubInstance.store.resetUserPassword(existing.userId, password);
     hubInstance.store.assignMembership({ userId: existing.userId, homeId, role: 'owner' });
-    return { ok: true, updated: true, email: existing.email, homeId };
+    return { ok: true, updated: true, email: existing.username || existing.email, homeId };
   }
   const created = hubInstance.store.createUser({
+    username: email.includes('@') ? '' : email,
     email,
     password,
     role: 'customer',
@@ -734,7 +787,7 @@ ipcMain.handle('hub:createOwner', async (_evt, payload) => {
     homeId,
     membershipRole: 'owner',
   });
-  return { ok: true, updated: false, email: created.email, homeId };
+  return { ok: true, updated: false, email: created.username || created.email, homeId };
 });
 
 ipcMain.handle('hub:deployFolder', async (_evt, opts) => {

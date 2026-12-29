@@ -208,6 +208,36 @@ function getLanIp() {
 
 const projectsDbPath = path.join(DATA_DIR, 'projects-db.json');
 const projectsDb = syncDesktopProjectsDb(projectsDbPath);
+
+// Ensure every project has simple default customer login credentials (customer1, customer2... / 0000)
+let dbCredsUpdated = false;
+const sortedSlugs = Object.keys(projectsDb).sort(
+  (a, b) => (Number(projectsDb[b]?.updatedAt) || 0) - (Number(projectsDb[a]?.updatedAt) || 0)
+);
+const takenUsernames = new Set(
+  sortedSlugs.map((s) => String(projectsDb[s]?.username || '').trim().toLowerCase()).filter(Boolean)
+);
+let custCounter = 1;
+for (const slug of sortedSlugs) {
+  const row = projectsDb[slug];
+  if (!row || typeof row !== 'object') continue;
+  if (!row.username) {
+    while (takenUsernames.has(`customer${custCounter}`)) custCounter++;
+    row.username = `customer${custCounter}`;
+    takenUsernames.add(row.username);
+    dbCredsUpdated = true;
+  }
+  if (!row.pin) {
+    row.pin = '0000';
+    dbCredsUpdated = true;
+  }
+}
+if (dbCredsUpdated) {
+  const tmp = `${projectsDbPath}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(projectsDb, null, 2), 'utf-8');
+  fs.renameSync(tmp, projectsDbPath);
+}
+
 const { initialEntities, projectPlans } = buildMockEntitiesForProjects(projectsDb);
 
 const mockHa = await startMockHomeAssistant({
@@ -279,6 +309,10 @@ if (aura.store.getMappingsForHome(demoHomeId).length === 0) {
 // Seed every CAD project home, owner login, and smart-device mappings
 const seededOwners = [];
 for (const plan of projectPlans) {
+  const row = projectsDb[plan.slug] || {};
+  const customerUsername = String(row.username || plan.slug).trim().toLowerCase();
+  const customerPassword = String(row.pin || '0000').trim() || '0000';
+
   aura.store.createHome({
     homeId: plan.homeId,
     displayName: plan.displayName,
@@ -286,6 +320,23 @@ for (const plan of projectPlans) {
     hardwareType: process.env.HARDWARE_PROFILE || 'laptop_dev',
   });
 
+  // Primary simple customer username/password (e.g. customer1 / 0000)
+  let simpleUser = aura.store.findUserByEmail(customerUsername);
+  if (!simpleUser) {
+    simpleUser = aura.store.createUser({
+      username: customerUsername,
+      email: customerUsername,
+      password: customerPassword,
+      role: 'customer',
+      displayName: plan.displayName,
+      homeId: plan.homeId,
+      membershipRole: 'owner',
+    });
+  } else {
+    aura.store.assignMembership({ userId: simpleUser.userId, homeId: plan.homeId, role: 'owner' });
+  }
+
+  // Keep legacy @aura.local login working if used
   const firstWord = toSafeEntityToken(plan.slug.split(/[-_]/)[0] || plan.slug);
   const ownerEmail = `${firstWord}@aura.local`;
   let ownerUser = aura.store.findUserByEmail(ownerEmail);
@@ -316,6 +367,8 @@ for (const plan of projectPlans) {
     slug: plan.slug,
     homeId: plan.homeId,
     displayName: plan.displayName,
+    customerUsername,
+    customerPassword,
     ownerEmail,
     deviceCount: merged.length,
   });
@@ -337,8 +390,8 @@ aura.server.listen(PORT, '0.0.0.0', () => {
     const urlBase = lanIp ? `http://${lanIp}:${PORT}` : `http://localhost:${PORT}`;
     console.log(`Project: ${o.displayName} (${o.deviceCount} devices ready)`);
     console.log(`  Phone App Link : ${urlBase}/?home=${o.slug}&app=1`);
-    console.log(`  Sign-In Email  : ${o.ownerEmail}`);
-    console.log(`  Sign-In Pass   : ${DEFAULT_OWNER_PASSWORD}`);
+    console.log(`  Simple Login   : ${o.customerUsername} / ${o.customerPassword}`);
+    console.log(`  Legacy Login   : ${o.ownerEmail} / ${DEFAULT_OWNER_PASSWORD}`);
     console.log('');
   }
   console.log(`Demo Sign-In     : demo@aura.local / AuraDemo123! (home: ${demoHomeId})`);
