@@ -6,14 +6,22 @@ import {
   Download,
   Home,
   Layers,
+  Lightbulb,
   Lock,
   LogIn,
+  Maximize2,
+  Moon,
   PenTool,
-  ShieldCheck,
-  Smartphone,
+  PowerOff,
+  RotateCw,
   Sparkles,
+  Sun,
   Wifi,
+  Zap,
 } from 'lucide-react';
+import { LuxuryHome3D } from './LuxuryHome3D';
+import { DEFAULT_HOME_CONFIG } from '../data/defaultHome';
+import { SmartDevice, ViewMode } from '../types';
 
 const GITHUB_APK_RELEASE_URL =
   'https://github.com/Kanishka-danthanarayana/SMART_HOME/releases/download/android-latest/aura-smart-home.apk';
@@ -37,13 +45,21 @@ export const LandingPortal: React.FC<LandingPortalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [localApkExists, setLocalApkExists] = useState(false);
 
+  // Interactive 3D Hero Showcase state (self-contained so visitors feel it immediately)
+  const [demoDevices, setDemoDevices] = useState<SmartDevice[]>(() => DEFAULT_HOME_CONFIG.devices);
+  const [viewMode, setViewMode] = useState<ViewMode>('all');
+  const [timeOfDay, setTimeOfDay] = useState<'day' | 'night'>('night');
+  const [autoRotate, setAutoRotate] = useState(true);
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
+  const [heroHint, setHeroHint] = useState('Drag 360° • Tap any light inside');
+
   const isNativeShell =
     typeof window !== 'undefined' &&
     (window.location.protocol === 'capacitor:' ||
       (window.location.hostname === 'localhost' && !window.location.port));
 
   useEffect(() => {
-    document.title = 'AURA Smart Home — 3D Digital Twin & Automation';
+    document.title = 'AURA Smart Home — Live 3D Digital Twin';
     if (isNativeShell) return;
     fetch('/downloads/aura-smart-home.apk', { method: 'HEAD' })
       .then((res) => {
@@ -65,26 +81,58 @@ export const LandingPortal: React.FC<LandingPortalProps> = ({
     }
   };
 
+  const handleToggleDemoDevice = (deviceId: string) => {
+    setDemoDevices((prev) =>
+      prev.map((d) => {
+        if ((d.deviceId || d.id) !== deviceId) return d;
+        const nextOn = !d.on;
+        setHeroHint(`${d.name} → ${nextOn ? 'ON' : 'OFF'}`);
+        return { ...d, on: nextOn };
+      })
+    );
+  };
+
+  const handleScenePreset = (preset: 'showcase' | 'evening' | 'off') => {
+    if (preset === 'showcase') {
+      setTimeOfDay('day');
+      setViewMode('all');
+      setDemoDevices((prev) =>
+        prev.map((d) => ({ ...d, on: d.type === 'light' || d.type === 'strip' }))
+      );
+      setHeroHint('Showcase Daylight • Lights On');
+    } else if (preset === 'evening') {
+      setTimeOfDay('night');
+      setDemoDevices((prev) => prev.map((d) => ({ ...d, on: true })));
+      setHeroHint('Evening Glow • All Devices On');
+    } else {
+      setTimeOfDay('night');
+      setDemoDevices((prev) => prev.map((d) => ({ ...d, on: false })));
+      setHeroHint('All Devices Off');
+    }
+  };
+
+  const activeWatts = demoDevices.filter((d) => d.on).reduce((sum, d) => sum + d.wattage, 0);
+  const activeCount = demoDevices.filter((d) => d.on).length;
   const apkHref = localApkExists ? '/downloads/aura-smart-home.apk' : GITHUB_APK_RELEASE_URL;
 
   return (
     <div className="relative w-full h-full overflow-y-auto bg-[#050609] text-stone-100">
-      {/* Subtle Ambient Champagne & Obsidian Glow */}
-      <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_22%_18%,rgba(232,199,135,0.12),transparent_50%),radial-gradient(circle_at_82%_78%,rgba(56,189,248,0.07),transparent_46%)]" />
+      {/* Ambient Champagne & Obsidian Glow */}
+      <div className="pointer-events-none fixed inset-0 bg-[radial-gradient(circle_at_24%_16%,rgba(232,199,135,0.14),transparent_48%),radial-gradient(circle_at_85%_82%,rgba(56,189,248,0.08),transparent_46%)]" />
 
-      {/* Header */}
+      {/* Compact Sticky Header */}
       <header className="sticky top-0 z-20 border-b border-[#e8c787]/15 bg-[#08090e]/85 backdrop-blur-2xl">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 shrink-0 rounded-xl bg-gradient-to-br from-gold-300 to-gold-600 flex items-center justify-center text-[#07080d] font-serif font-bold text-lg shadow-[0_0_24px_rgba(229,184,105,0.35)]">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 sm:w-9 sm:h-9 shrink-0 rounded-xl bg-gradient-to-br from-gold-300 to-gold-600 flex items-center justify-center text-[#07080d] font-serif font-bold text-base sm:text-lg shadow-[0_0_22px_rgba(229,184,105,0.38)]">
               A
             </div>
             <div className="min-w-0">
-              <h1 className="font-serif text-lg sm:text-xl tracking-wide text-stone-100 leading-none truncate">
-                AURA Smart Home
+              <h1 className="font-serif text-base sm:text-lg tracking-wide text-stone-100 leading-none truncate">
+                AURA <span className="text-gold-300">3D</span>
               </h1>
-              <p className="text-[11px] text-stone-400 mt-0.5 truncate">
-                3D Digital Twin &amp; Offline Home Automation
+              <p className="text-[10px] sm:text-[11px] text-stone-400 mt-0.5 truncate">
+                Offline Smart Home Platform
               </p>
             </div>
           </div>
@@ -93,14 +141,14 @@ export const LandingPortal: React.FC<LandingPortalProps> = ({
             <button
               type="button"
               onClick={onTryDemo}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/[0.05] hover:bg-gold-400/15 border border-white/10 hover:border-gold-400/35 text-xs font-medium text-stone-200 transition"
+              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.05] hover:bg-gold-400/15 border border-white/10 hover:border-gold-400/35 text-xs font-medium text-stone-200 transition"
             >
               <Sparkles className="w-3.5 h-3.5 text-gold-300" />
-              Try 3D Demo
+              Full 3D Demo
             </button>
             <a
               href="/cad/"
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl bg-white/[0.05] hover:bg-white/10 border border-white/10 text-xs font-medium text-stone-200 transition"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-white/[0.05] hover:bg-white/10 border border-white/10 text-xs font-medium text-stone-200 transition"
             >
               <PenTool className="w-3.5 h-3.5 text-gold-300" />
               <span className="hidden sm:inline">CAD Studio</span>
@@ -109,10 +157,12 @@ export const LandingPortal: React.FC<LandingPortalProps> = ({
             {!isNativeShell && (
               <a
                 href="/studio/"
-                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl bg-white/[0.05] hover:bg-gold-400/15 border border-white/10 hover:border-gold-400/35 text-xs font-medium text-gold-200 transition"
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-white/[0.05] hover:bg-gold-400/15 border border-white/10 hover:border-gold-400/35 text-xs font-medium text-gold-200 transition"
               >
                 <Building2 className="w-3.5 h-3.5 text-gold-300" />
-                <span><span className="hidden md:inline">Installer </span>Studio</span>
+                <span>
+                  <span className="hidden md:inline">Installer </span>Studio
+                </span>
               </a>
             )}
             <a
@@ -120,7 +170,7 @@ export const LandingPortal: React.FC<LandingPortalProps> = ({
               download={localApkExists ? 'aura-smart-home.apk' : undefined}
               target={localApkExists ? undefined : '_blank'}
               rel={localApkExists ? undefined : 'noopener noreferrer'}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-xs font-semibold text-emerald-200 transition"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-xs font-semibold text-emerald-200 transition"
             >
               <Download className="w-3.5 h-3.5 text-emerald-300" />
               <span className="hidden sm:inline">Get Android App</span>
@@ -131,79 +181,176 @@ export const LandingPortal: React.FC<LandingPortalProps> = ({
       </header>
 
       {/* Main Content */}
-      <main className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 py-8 sm:py-14 space-y-12 sm:space-y-16">
-        {/* Hero + Customer Portal Card */}
-        <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
-          {/* Left Hero Copy */}
-          <div className="lg:col-span-7 space-y-5">
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-gold-400/10 border border-gold-400/25 text-[11px] font-medium text-gold-200">
-              <Wifi className="w-3.5 h-3.5 text-emerald-300" />
-              <span>Works Offline on Home Wi-Fi • Encrypted Remote Access Away</span>
+      <main className="relative z-10 max-w-7xl mx-auto px-3 sm:px-6 py-5 sm:py-8 space-y-6 sm:space-y-8">
+        {/* Punchy First-Look Headline Row */}
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
+          <div className="space-y-1.5">
+            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-gold-400/10 border border-gold-400/30 text-[11px] font-medium text-gold-200">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              <span>Interactive 3D Sample — Drag &amp; Tap Lights Below</span>
             </div>
-
-            <h2 className="font-serif text-3xl sm:text-5xl text-stone-100 leading-[1.1] tracking-tight">
-              Your Real Home, Rebuilt as an{' '}
-              <span className="text-[#f3d48a]">
-                Interactive 3D Smart App
-              </span>
-              .
+            <h2 className="font-serif text-2xl sm:text-4xl lg:text-5xl text-stone-100 leading-[1.08] tracking-tight">
+              Any Floor Plan, Live in{' '}
+              <span className="text-[#f3d48a]">Interactive 3D</span>.
             </h2>
+          </div>
+          <p className="text-xs sm:text-sm text-stone-400 md:text-right max-w-md">
+            Offline Home Wi-Fi control · Remote encrypted access ·{' '}
+            <span className="text-emerald-300 font-semibold">$0/month cloud fees</span>
+          </p>
+        </div>
 
-            <p className="text-sm sm:text-base text-stone-300/90 leading-relaxed max-w-2xl">
-              Every wall, roof slope, staircase, garage roller door, and light switch is modeled
-              from your exact floor plan. Tap lights directly inside your 3D house with zero
-              monthly cloud bills — even if home internet goes down.
-            </p>
+        {/* Hero Stage: Live 3D Villa (Left/Top) + Compact Customer Portal (Right) */}
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+          {/* Embedded Live Interactive 3D House */}
+          <div className="lg:col-span-8 flex flex-col">
+            <div className="relative flex-1 min-h-[320px] sm:min-h-[420px] lg:min-h-[470px] rounded-2xl overflow-hidden border border-gold-400/25 bg-[#07080d] shadow-[0_24px_80px_rgba(0,0,0,0.7)]">
+              <LuxuryHome3D
+                cadBlueprint={DEFAULT_HOME_CONFIG.cadBlueprint}
+                devices={demoDevices}
+                viewMode={viewMode}
+                timeOfDay={timeOfDay}
+                autoRotate={autoRotate}
+                selectedDeviceId={selectedDeviceId}
+                installerMode={false}
+                activeInstallFloor={0}
+                onToggleDevice={handleToggleDemoDevice}
+                onSelectDevice={setSelectedDeviceId}
+                onPlaceDevice={() => {}}
+              />
 
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              <button
-                type="button"
-                onClick={onTryDemo}
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-gradient-to-r from-gold-300 to-gold-500 hover:from-gold-200 hover:to-gold-400 text-[#07080d] font-semibold text-sm shadow-[0_0_28px_rgba(229,184,105,0.28)] transition"
-              >
-                <Sparkles className="w-4 h-4" />
-                Explore Live 3D Demo
-              </button>
+              {/* Top HUD inside 3D Viewport */}
+              <div className="pointer-events-none absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
+                <div className="px-3 py-1.5 rounded-full luxury-glass text-[11px] text-stone-200 flex items-center gap-2 max-w-[65%] truncate">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0 animate-pulse" />
+                  <span className="truncate">{heroHint}</span>
+                </div>
 
-              <a
-                href={apkHref}
-                download={localApkExists ? 'aura-smart-home.apk' : undefined}
-                target={localApkExists ? undefined : '_blank'}
-                rel={localApkExists ? undefined : 'noopener noreferrer'}
-                className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-emerald-200 font-semibold text-sm transition"
-              >
-                <Download className="w-4 h-4" />
-                Download Android App (.apk)
-              </a>
+                <div className="pointer-events-auto flex items-center gap-1.5">
+                  <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full luxury-glass text-[11px] font-medium text-gold-200">
+                    <Zap className="w-3 h-3 text-gold-300" />
+                    {activeCount} On · {activeWatts} W
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onTryDemo}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-gold-400 hover:bg-gold-300 text-[#07080d] text-[11px] font-semibold shadow-lg transition"
+                    title="Open Full Screen 3D Experience"
+                  >
+                    <Maximize2 className="w-3 h-3" />
+                    <span>Full Screen</span>
+                  </button>
+                </div>
+              </div>
 
-              <a
-                href="/cad/"
-                className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-white/[0.05] hover:bg-white/10 border border-white/10 text-stone-200 font-medium text-sm transition"
-              >
-                <PenTool className="w-4 h-4 text-gold-300" />
-                Open 2D CAD Studio
-              </a>
+              {/* Bottom Interactive Dock inside 3D Viewport */}
+              <div className="pointer-events-none absolute bottom-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="pointer-events-auto flex items-center gap-1 p-1 rounded-xl luxury-glass overflow-x-auto no-scrollbar max-w-full">
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('all')}
+                    className={`shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition ${
+                      viewMode === 'all'
+                        ? 'bg-gold-400 text-[#090a0f] font-semibold'
+                        : 'text-stone-300 hover:bg-white/10'
+                    }`}
+                  >
+                    <Building2 className="w-3 h-3" />
+                    <span>3-Story</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('exploded')}
+                    className={`shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition ${
+                      viewMode === 'exploded'
+                        ? 'bg-gold-400 text-[#090a0f] font-semibold'
+                        : 'text-stone-300 hover:bg-white/10'
+                    }`}
+                  >
+                    <Layers className="w-3 h-3" />
+                    <span>Explode</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTimeOfDay((t) => (t === 'night' ? 'day' : 'night'))}
+                    className={`shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition ${
+                      timeOfDay === 'day'
+                        ? 'bg-sky-400/20 text-sky-200 border border-sky-400/35'
+                        : 'bg-indigo-500/20 text-indigo-200 border border-indigo-400/30'
+                    }`}
+                  >
+                    {timeOfDay === 'day' ? (
+                      <>
+                        <Sun className="w-3 h-3 text-amber-300" />
+                        <span>Day</span>
+                      </>
+                    ) : (
+                      <>
+                        <Moon className="w-3 h-3 text-sky-300" />
+                        <span>Night</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAutoRotate((v) => !v)}
+                    className={`shrink-0 p-1.5 rounded-lg text-[11px] transition ${
+                      autoRotate
+                        ? 'bg-gold-400/20 text-gold-300'
+                        : 'text-stone-400 hover:bg-white/10'
+                    }`}
+                    title="Auto Rotate"
+                  >
+                    <RotateCw className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="pointer-events-auto flex items-center gap-1 p-1 rounded-xl luxury-glass">
+                  <button
+                    type="button"
+                    onClick={() => handleScenePreset('evening')}
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-gold-400/15 hover:bg-gold-400/30 text-gold-200 text-[11px] font-medium transition"
+                  >
+                    <Lightbulb className="w-3 h-3" /> All On
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleScenePreset('showcase')}
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-stone-200 text-[11px] font-medium transition"
+                  >
+                    <Sun className="w-3 h-3 text-amber-300" /> Showcase
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleScenePreset('off')}
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-200 text-[11px] font-medium transition"
+                  >
+                    <PowerOff className="w-3 h-3" /> Off
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
 
-          {/* Right: Customer Home Code Launcher */}
-          <div className="lg:col-span-5">
-            <div className="luxury-glass rounded-2xl p-5 sm:p-6 border border-gold-400/25 shadow-2xl space-y-4">
+          {/* Right Column: Clean Login Card + Crisp Founder Proof */}
+          <div className="lg:col-span-4 flex flex-col justify-between gap-4">
+            <div className="luxury-glass rounded-2xl p-5 border border-gold-400/25 shadow-2xl space-y-3.5">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-gold-400/15 border border-gold-400/35 flex items-center justify-center text-gold-300">
-                  <Home className="w-5 h-5" />
+                <div className="w-9 h-9 rounded-xl bg-gold-400/15 border border-gold-400/35 flex items-center justify-center text-gold-300">
+                  <Home className="w-4 h-4" />
                 </div>
                 <div>
-                  <h3 className="font-serif text-xl text-stone-100 leading-tight">
+                  <h3 className="font-serif text-lg text-stone-100 leading-tight">
                     Open My Smart Home
                   </h3>
-                  <p className="text-xs text-stone-400">
-                    Log in with your customer username (e.g. <code>customer1</code>) and password.
+                  <p className="text-[11px] text-stone-400">
+                    Try demo login <code className="text-gold-300">customer1</code> /{' '}
+                    <code className="text-gold-300">0000</code>
                   </p>
                 </div>
               </div>
 
-              <form onSubmit={handleOpenHome} className="space-y-3">
+              <form onSubmit={handleOpenHome} className="space-y-2.5">
                 <div>
                   <label className="block text-[11px] font-medium text-stone-300 mb-1">
                     Username or Home Link
@@ -216,7 +363,7 @@ export const LandingPortal: React.FC<LandingPortalProps> = ({
                       if (errorMsg) setErrorMsg(null);
                     }}
                     placeholder="e.g. customer1"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-black/50 border border-white/15 text-sm text-white placeholder:text-stone-500 outline-none focus:border-gold-400"
+                    className="w-full px-3.5 py-2 rounded-xl bg-black/50 border border-white/15 text-sm text-white placeholder:text-stone-500 outline-none focus:border-gold-400"
                   />
                 </div>
 
@@ -225,7 +372,7 @@ export const LandingPortal: React.FC<LandingPortalProps> = ({
                     Password <span className="text-stone-500">(default: 0000)</span>
                   </label>
                   <div className="relative">
-                    <Lock className="w-3.5 h-3.5 text-stone-500 absolute left-3.5 top-3" />
+                    <Lock className="w-3.5 h-3.5 text-stone-500 absolute left-3.5 top-2.5" />
                     <input
                       type="password"
                       value={pinInput}
@@ -234,7 +381,7 @@ export const LandingPortal: React.FC<LandingPortalProps> = ({
                         if (errorMsg) setErrorMsg(null);
                       }}
                       placeholder="0000"
-                      className="w-full pl-9 pr-3.5 py-2.5 rounded-xl bg-black/50 border border-white/15 text-sm text-white placeholder:text-stone-500 outline-none focus:border-gold-400"
+                      className="w-full pl-9 pr-3.5 py-2 rounded-xl bg-black/50 border border-white/15 text-sm text-white placeholder:text-stone-500 outline-none focus:border-gold-400"
                     />
                   </div>
                 </div>
@@ -255,8 +402,8 @@ export const LandingPortal: React.FC<LandingPortalProps> = ({
                 </button>
               </form>
 
-              <div className="pt-3 border-t border-white/10 flex items-center justify-between gap-2 text-xs">
-                <span className="text-stone-400">Connected to a Hub?</span>
+              <div className="pt-2.5 border-t border-white/10 flex items-center justify-between gap-2 text-xs">
+                <span className="text-stone-400">Local Hub?</span>
                 <button
                   type="button"
                   onClick={onOpenSignIn}
@@ -267,91 +414,76 @@ export const LandingPortal: React.FC<LandingPortalProps> = ({
                 </button>
               </div>
             </div>
+
+            {/* Compact Value Highlights for LinkedIn / Clients */}
+            <div className="luxury-glass rounded-2xl p-4 border border-white/10 space-y-3">
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="p-2.5 rounded-xl bg-black/35 border border-white/[0.06]">
+                  <p className="text-base font-serif text-gold-300">$0/mo</p>
+                  <p className="text-[10px] text-stone-400 mt-0.5">Cloud Fees</p>
+                </div>
+                <div className="p-2.5 rounded-xl bg-black/35 border border-white/[0.06]">
+                  <p className="text-base font-serif text-emerald-300">Offline</p>
+                  <p className="text-[10px] text-stone-400 mt-0.5">Local Wi-Fi</p>
+                </div>
+                <div className="p-2.5 rounded-xl bg-black/35 border border-white/[0.06]">
+                  <p className="text-base font-serif text-sky-300">2D → 3D</p>
+                  <p className="text-[10px] text-stone-400 mt-0.5">Auto BOQ</p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <a
+                  href="/cad/"
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white/[0.05] hover:bg-gold-400/15 border border-white/10 hover:border-gold-400/35 text-xs font-medium text-stone-200 transition"
+                >
+                  <PenTool className="w-3.5 h-3.5 text-gold-300" />
+                  Draw Plan in CAD
+                </a>
+                <a
+                  href={apkHref}
+                  download={localApkExists ? 'aura-smart-home.apk' : undefined}
+                  target={localApkExists ? undefined : '_blank'}
+                  rel={localApkExists ? undefined : 'noopener noreferrer'}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 text-xs font-semibold text-emerald-200 transition"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Android APK
+                </a>
+              </div>
+            </div>
           </div>
         </section>
 
-        {/* Feature Highlights */}
-        <section className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5">
-          <div className="luxury-glass rounded-2xl p-5 border border-white/10 space-y-2.5">
-            <div className="w-9 h-9 rounded-xl bg-gold-400/15 border border-gold-400/30 flex items-center justify-center text-gold-300">
-              <Building2 className="w-4 h-4" />
+        {/* Minimal 3-Step Strip */}
+        <section className="grid grid-cols-1 md:grid-cols-3 gap-3 pb-4">
+          <div className="luxury-glass rounded-2xl p-4 border border-white/10 flex items-center gap-3.5">
+            <div className="w-9 h-9 shrink-0 rounded-xl bg-gold-400/15 border border-gold-400/30 flex items-center justify-center text-gold-300">
+              <Layers className="w-4 h-4" />
             </div>
-            <h3 className="font-serif text-lg text-stone-100">Custom 3D Floor Plan</h3>
-            <p className="text-xs text-stone-400 leading-relaxed">
-              Multi-story walls, sloped roofs, balcony cutouts, roller doors, and sliding gates built
-              precisely to your architectural measurements in feet or meters.
-            </p>
-          </div>
-
-          <div className="luxury-glass rounded-2xl p-5 border border-white/10 space-y-2.5">
-            <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center text-emerald-300">
-              <ShieldCheck className="w-4 h-4" />
-            </div>
-            <h3 className="font-serif text-lg text-stone-100">Zero Monthly Cloud Fees</h3>
-            <p className="text-xs text-stone-400 leading-relaxed">
-              Runs locally inside your home on Zigbee or local Wi-Fi hardware with full offline
-              reliability — no mandatory subscription fees or vendor lock-in.
-            </p>
-          </div>
-
-          <div className="luxury-glass rounded-2xl p-5 border border-white/10 space-y-2.5">
-            <div className="w-9 h-9 rounded-xl bg-sky-500/15 border border-sky-400/30 flex items-center justify-center text-sky-300">
-              <Smartphone className="w-4 h-4" />
-            </div>
-            <h3 className="font-serif text-lg text-stone-100">Native APK &amp; Web App</h3>
-            <p className="text-xs text-stone-400 leading-relaxed">
-              Install directly on Android or iPhone, stay signed in automatically, and switch between
-              home Wi-Fi and remote 4G/5G tunnel access effortlessly.
-            </p>
-          </div>
-        </section>
-
-        {/* How It Works */}
-        <section className="luxury-glass rounded-2xl p-6 sm:p-8 border border-white/10 space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
             <div>
-              <h3 className="font-serif text-2xl text-stone-100">From Floor Plan to Live Control</h3>
-              <p className="text-xs sm:text-sm text-stone-400 mt-1">
-                One integrated workflow for homeowners, architects, and smart-home installers.
-              </p>
+              <p className="text-xs font-semibold text-stone-100">01 · Draw 2D CAD &amp; Auto-Quote</p>
+              <p className="text-[11px] text-stone-400">Multi-story walls, roofs &amp; instant BOQ.</p>
             </div>
-            <a
-              href="/cad/"
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gold-400/15 hover:bg-gold-400/25 border border-gold-400/35 text-xs font-semibold text-gold-200 transition self-start sm:self-auto"
-            >
-              Launch Designer Studio <ArrowRight className="w-3.5 h-3.5" />
-            </a>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="p-4 rounded-xl bg-black/35 border border-white/[0.07] space-y-1.5">
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-gold-300">
-                <Layers className="w-3.5 h-3.5" /> 01 · Draw &amp; Quote
-              </span>
-              <p className="text-sm font-medium text-stone-100">Model in 2D CAD Studio</p>
-              <p className="text-xs text-stone-400">
-                Trace your floor plan, place smart switches, and generate an instant itemized BOQ.
-              </p>
+          <div className="luxury-glass rounded-2xl p-4 border border-white/10 flex items-center gap-3.5">
+            <div className="w-9 h-9 shrink-0 rounded-xl bg-emerald-500/15 border border-emerald-400/30 flex items-center justify-center text-emerald-300">
+              <Cpu className="w-4 h-4" />
             </div>
-
-            <div className="p-4 rounded-xl bg-black/35 border border-white/[0.07] space-y-1.5">
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300">
-                <Cpu className="w-3.5 h-3.5" /> 02 · Install &amp; Map
-              </span>
-              <p className="text-sm font-medium text-stone-100">Pair Switches to Hub</p>
-              <p className="text-xs text-stone-400">
-                Connect Zigbee 3.0 or local Wi-Fi switches cleanly to Home Assistant and map rooms.
-              </p>
+            <div>
+              <p className="text-xs font-semibold text-stone-100">02 · Zero-Lock Local Hub</p>
+              <p className="text-[11px] text-stone-400">Zigbee &amp; Wi-Fi switches on Pi / Mini PC.</p>
             </div>
+          </div>
 
-            <div className="p-4 rounded-xl bg-black/35 border border-white/[0.07] space-y-1.5">
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-sky-300">
-                <Wifi className="w-3.5 h-3.5" /> 03 · Control Anywhere
-              </span>
-              <p className="text-sm font-medium text-stone-100">3D Phone App Control</p>
-              <p className="text-xs text-stone-400">
-                Open your personal home link on phone, install offline, and toggle scenes in 3D.
-              </p>
+          <div className="luxury-glass rounded-2xl p-4 border border-white/10 flex items-center gap-3.5">
+            <div className="w-9 h-9 shrink-0 rounded-xl bg-sky-500/15 border border-sky-400/30 flex items-center justify-center text-sky-300">
+              <Wifi className="w-4 h-4" />
+            </div>
+            <div>
+              <p className="text-xs font-semibold text-stone-100">03 · Offline Wi-Fi + Global 3D</p>
+              <p className="text-[11px] text-stone-400">Native Android APK &amp; encrypted tunnel.</p>
             </div>
           </div>
         </section>
