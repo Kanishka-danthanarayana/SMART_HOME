@@ -18,6 +18,9 @@ interface ControlPanelProps {
   floorNames?: string[];
   selectedDeviceId: string | null;
   liveMode?: boolean;
+  floorFilter?: 'all' | FloorLevel;
+  onFloorFilterChange?: (next: 'all' | FloorLevel) => void;
+  embeddedInHero?: boolean;
   onSelectDevice: (id: string) => void;
   onToggleDevice: (id: string) => void;
   onSetLevel: (id: string, level: number) => void;
@@ -28,11 +31,19 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   floorNames = ['Ground Floor', '1st Floor', '2nd Floor'],
   selectedDeviceId,
   liveMode = false,
+  floorFilter: controlledFloorFilter,
+  onFloorFilterChange,
+  embeddedInHero = false,
   onSelectDevice,
   onToggleDevice,
 }) => {
-  const [floorFilter, setFloorFilter] = useState<'all' | FloorLevel>('all');
-  const [mobileExpanded, setMobileExpanded] = useState(false);
+  const [internalFloorFilter, setInternalFloorFilter] = useState<'all' | FloorLevel>('all');
+  const [mobileExpanded, setMobileExpanded] = useState(embeddedInHero);
+  const floorFilter = controlledFloorFilter ?? internalFloorFilter;
+  const setFloorFilter = (next: 'all' | FloorLevel) => {
+    setInternalFloorFilter(next);
+    if (onFloorFilterChange) onFloorFilterChange(next);
+  };
 
   const filteredDevices = devices.filter((d) =>
     floorFilter === 'all' ? true : d.floor === floorFilter
@@ -97,14 +108,20 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   return (
     <aside
       className={`luxury-glass rounded-2xl flex flex-col shrink-0 transition-all duration-300 ${
-        mobileExpanded ? 'h-[56dvh]' : 'h-[62px]'
-      } md:h-full md:w-[320px] w-full overflow-hidden`}
+        embeddedInHero
+          ? mobileExpanded
+            ? 'h-[340px] lg:h-[510px]'
+            : 'h-[62px] lg:h-[510px]'
+          : mobileExpanded
+          ? 'h-[52dvh] md:h-full'
+          : 'h-[62px] md:h-full'
+      } ${embeddedInHero ? 'w-full lg:w-[270px] xl:w-[295px]' : 'w-full md:w-[320px]'} overflow-hidden`}
     >
       {/* Mobile Drawer Handle */}
       <button
         type="button"
         onClick={() => setMobileExpanded((v) => !v)}
-        className="md:hidden flex items-center justify-between px-5 py-3.5 w-full text-left"
+        className={`${embeddedInHero ? 'lg:hidden' : 'md:hidden'} flex items-center justify-between px-5 py-3.5 w-full text-left shrink-0`}
       >
         <div>
           <p className="font-serif text-lg text-stone-100 leading-none">Rooms</p>
@@ -118,7 +135,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
       </button>
 
       {/* Desktop Header */}
-      <div className="hidden md:flex items-center justify-between px-5 pt-4 pb-3 border-b border-white/[0.06]">
+      <div className={`${embeddedInHero ? 'hidden lg:flex' : 'hidden md:flex'} items-center justify-between px-5 pt-4 pb-3 border-b border-white/[0.06] shrink-0`}>
         <h2 className="font-serif text-2xl text-stone-100 tracking-wide">Rooms</h2>
         <span className="text-[11px] px-2.5 py-1 rounded-full bg-gold-400/10 text-gold-300 border border-gold-400/20">
           {devices.filter((d) => d.on).length} Active

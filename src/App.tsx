@@ -2,16 +2,9 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   KeyRound,
-  Layers,
-  Moon,
-  PowerOff,
-  RotateCw,
   Sparkles,
-  Sun,
   Wrench,
   Zap,
-  Building2,
-  Home,
   Download,
   Lock,
   Wifi,
@@ -22,6 +15,7 @@ import {
 } from 'lucide-react';
 import { LuxuryHome3D } from './components/LuxuryHome3D';
 import { ControlPanel } from './components/ControlPanel';
+import { SceneControlsBar } from './components/SceneControlsBar';
 import { InstallerModal } from './components/InstallerModal';
 import { BeforeInstallPromptEvent, InstallAppModal } from './components/InstallAppModal';
 import { LandingPortal } from './components/LandingPortal';
@@ -65,10 +59,11 @@ export function App() {
     .filter((l) => l.kind === 'floor')
     .sort((a, b) => a.elevationMeters - b.elevationMeters);
 
-  const [viewMode, setViewMode] = useState<ViewMode>('all');
+  const [viewMode, setViewMode] = useState<ViewMode>('exploded');
+  const [floorFilter, setFloorFilter] = useState<'all' | FloorLevel>('all');
   const [timeOfDay, setTimeOfDay] = useState<'day' | 'night'>('night');
   const [autoRotate, setAutoRotate] = useState<boolean>(false);
-  const [hideRoofs, setHideRoofs] = useState<boolean>(false);
+  const [hideRoofs, setHideRoofs] = useState<boolean>(true);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
   const [installerOpen, setInstallerOpen] = useState(false);
   const [installModalOpen, setInstallModalOpen] = useState(() => {
@@ -346,175 +341,81 @@ export function App() {
         </div>
       </header>
 
-      {/* Main Content Area: 3D Stage + Control Panel */}
+      {/* Main Content Area: 3D Stage (+ Unified Dock Below) + Control Panel */}
       <main className="relative flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden p-2 sm:p-3 md:p-5 gap-2 sm:gap-3 md:gap-5">
-        {/* 3D Interactive House Stage */}
-        <section className="relative flex-1 min-h-[220px] rounded-2xl overflow-hidden border border-white/[0.07] bg-[#07080d] shadow-2xl">
-          <LuxuryHome3D
-            cadBlueprint={config.cadBlueprint}
-            devices={config.devices}
-            viewMode={
-              clickToPlaceActive
-                ? (`floor:${pendingDeviceTemplate.floor}` as ViewMode)
-                : viewMode
-            }
-            timeOfDay={timeOfDay}
-            autoRotate={autoRotate && !clickToPlaceActive}
+        {/* 3D Interactive House Stage + Unified Controls Bar Below */}
+        <section className="flex-1 min-h-[240px] flex flex-col rounded-2xl overflow-hidden border border-gold-400/20 bg-[#07080d] shadow-2xl">
+          <div className="relative flex-1 min-h-[180px]">
+            <LuxuryHome3D
+              cadBlueprint={config.cadBlueprint}
+              devices={config.devices}
+              viewMode={
+                clickToPlaceActive
+                  ? (`floor:${pendingDeviceTemplate.floor}` as ViewMode)
+                  : viewMode
+              }
+              timeOfDay={timeOfDay}
+              autoRotate={autoRotate && !clickToPlaceActive}
+              hideRoofs={hideRoofs}
+              selectedDeviceId={selectedDeviceId}
+              installerMode={clickToPlaceActive}
+              activeInstallFloor={pendingDeviceTemplate.floor}
+              onToggleDevice={toggleDevice}
+              onSelectDevice={setSelectedDeviceId}
+              onPlaceDevice={handlePlaceDevice}
+            />
+
+            {/* Top-Left Live Status Toast */}
+            <div className="pointer-events-none absolute top-3 left-3 right-3 flex items-center justify-between">
+              <div className="px-3 py-1.5 rounded-full luxury-glass text-[11px] text-stone-300 flex items-center gap-2 max-w-[75%] truncate">
+                <span className="w-1.5 h-1.5 rounded-full bg-gold-400 animate-pulse shrink-0" />
+                <span className="truncate">
+                  {clickToPlaceActive
+                    ? `Tap anywhere on ${
+                        floorLayers[pendingDeviceTemplate.floor]?.name || `Floor ${pendingDeviceTemplate.floor}`
+                      } to place "${pendingDeviceTemplate.name}"`
+                    : lastEvent}
+                </span>
+              </div>
+
+              {clickToPlaceActive && (
+                <button
+                  type="button"
+                  onClick={() => setClickToPlaceActive(false)}
+                  className="pointer-events-auto px-3 py-1.5 rounded-full bg-rose-500 text-white text-xs font-semibold"
+                >
+                  Cancel Placement
+                </button>
+              )}
+            </div>
+
+            {/* Touch Hint */}
+            <div className="pointer-events-none hidden lg:block absolute top-3 right-3 px-3 py-1.5 rounded-full bg-black/40 border border-white/5 text-[10px] text-stone-400">
+              Drag 360° • Scroll/Pinch • Tap any bulb
+            </div>
+          </div>
+
+          <SceneControlsBar
+            floorLayers={floorLayers}
+            viewMode={viewMode}
+            onSelectViewMode={(vm) => {
+              setViewMode(vm);
+              if (vm.startsWith('floor:')) {
+                const idx = Number(vm.slice(6));
+                if (Number.isFinite(idx)) setFloorFilter(idx as FloorLevel);
+              } else {
+                setFloorFilter('all');
+              }
+            }}
             hideRoofs={hideRoofs}
-            selectedDeviceId={selectedDeviceId}
-            installerMode={clickToPlaceActive}
-            activeInstallFloor={pendingDeviceTemplate.floor}
-            onToggleDevice={toggleDevice}
-            onSelectDevice={setSelectedDeviceId}
-            onPlaceDevice={handlePlaceDevice}
+            onToggleRoofs={() => setHideRoofs((v) => !v)}
+            timeOfDay={timeOfDay}
+            onToggleTimeOfDay={() => setTimeOfDay((t) => (t === 'night' ? 'day' : 'night'))}
+            autoRotate={autoRotate}
+            onToggleAutoRotate={() => setAutoRotate((v) => !v)}
+            onAllOn={() => applyScene('showcase')}
+            onAllOff={() => applyScene('all_off')}
           />
-
-          {/* Top-Left Live Status Toast */}
-          <div className="pointer-events-none absolute top-3 left-3 right-3 flex items-center justify-between">
-            <div className="px-3 py-1.5 rounded-full luxury-glass text-[11px] text-stone-300 flex items-center gap-2">
-              <span className="w-1.5 h-1.5 rounded-full bg-gold-400 animate-pulse" />
-              <span>
-                {clickToPlaceActive
-                  ? `Tap anywhere on ${
-                      floorLayers[pendingDeviceTemplate.floor]?.name || `Floor ${pendingDeviceTemplate.floor}`
-                    } to place "${pendingDeviceTemplate.name}"`
-                  : lastEvent}
-              </span>
-            </div>
-
-            {clickToPlaceActive && (
-              <button
-                type="button"
-                onClick={() => setClickToPlaceActive(false)}
-                className="pointer-events-auto px-3 py-1.5 rounded-full bg-rose-500 text-white text-xs font-semibold"
-              >
-                Cancel Placement
-              </button>
-            )}
-          </div>
-
-          {/* Bottom-Left 3D Camera & Floor View Controls */}
-          <div className="absolute bottom-2.5 sm:bottom-3 left-2.5 sm:left-3 right-2.5 sm:right-3 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-between gap-1.5 sm:gap-2 pointer-events-none">
-            <div className="pointer-events-auto flex items-center gap-1 p-1 rounded-xl luxury-glass overflow-x-auto no-scrollbar max-w-full">
-              {(
-                [
-                  { id: 'all', label: `${floorLayers.length}-Story`, icon: Building2 },
-                  { id: 'exploded', label: 'Exploded', icon: Layers },
-                  ...floorLayers.map((fl, idx) => ({
-                    id: `floor:${idx}` as ViewMode,
-                    label: fl.name.replace(/\s*Floor$/i, ''),
-                    icon: Home,
-                  })),
-                ] as const
-              ).map((m) => {
-                const Icon = m.icon;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => setViewMode(m.id)}
-                    className={`shrink-0 flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition ${
-                      viewMode === m.id
-                        ? 'bg-gold-400 text-[#090a0f] font-semibold'
-                        : 'text-stone-300 hover:bg-white/10'
-                    }`}
-                  >
-                    <Icon className="w-3.5 h-3.5" />
-                    <span>{m.label}</span>
-                  </button>
-                );
-              })}
-
-              <div className="w-px h-4 bg-white/10 mx-0.5 shrink-0" />
-
-              <button
-                type="button"
-                onClick={() => setTimeOfDay((t) => (t === 'night' ? 'day' : 'night'))}
-                className={`shrink-0 flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition ${
-                  timeOfDay === 'day'
-                    ? 'bg-sky-400/20 text-sky-200 border border-sky-400/40'
-                    : 'bg-indigo-500/15 text-indigo-200 border border-indigo-400/30'
-                }`}
-                title="Switch between Daytime Sunlight and Nighttime Ambient"
-              >
-                {timeOfDay === 'day' ? (
-                  <>
-                    <Sun className="w-3.5 h-3.5 text-amber-300" />
-                    <span>Daytime</span>
-                  </>
-                ) : (
-                  <>
-                    <Moon className="w-3.5 h-3.5 text-sky-300" />
-                    <span>Nighttime</span>
-                  </>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setHideRoofs((v) => !v)}
-                className={`shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition ${
-                  hideRoofs
-                    ? 'bg-gold-400/20 text-gold-300 border border-gold-400/35'
-                    : 'text-stone-300 hover:bg-white/10'
-                }`}
-                title="Hide or show roofs to see interior lights"
-              >
-                <Home className="w-3.5 h-3.5" />
-                <span>{hideRoofs ? 'Show Roof' : 'Cut Roof'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setAutoRotate((v) => !v)}
-                className={`shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition ${
-                  autoRotate
-                    ? 'bg-gold-400/20 text-gold-300 border border-gold-400/30'
-                    : 'text-stone-400 hover:bg-white/10'
-                }`}
-                title="Toggle Auto-Rotate"
-              >
-                <RotateCw className={`w-3.5 h-3.5 ${autoRotate ? 'animate-spin' : ''}`} style={{ animationDuration: '6s' }} />
-              </button>
-            </div>
-
-            {/* Quick Luxury Scenes */}
-            <div className="pointer-events-auto flex items-center gap-1.5 p-1 rounded-xl luxury-glass overflow-x-auto no-scrollbar max-w-full">
-              <button
-                type="button"
-                onClick={() => applyScene('evening')}
-                className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-gold-400/15 hover:bg-gold-400/25 text-gold-300 text-[11px] font-medium transition"
-              >
-                <Sparkles className="w-3 h-3" /> Evening
-              </button>
-              <button
-                type="button"
-                onClick={() => applyScene('night')}
-                className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-stone-200 text-[11px] font-medium transition"
-              >
-                <Moon className="w-3 h-3 text-sky-300" /> Night
-              </button>
-              <button
-                type="button"
-                onClick={() => applyScene('showcase')}
-                className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-stone-200 text-[11px] font-medium transition"
-              >
-                <Sun className="w-3 h-3 text-amber-300" /> Showcase
-              </button>
-              <button
-                type="button"
-                onClick={() => applyScene('all_off')}
-                className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-[11px] font-medium transition"
-              >
-                <PowerOff className="w-3 h-3" /> All Off
-              </button>
-            </div>
-          </div>
-
-          {/* Touch Hint */}
-          <div className="pointer-events-none hidden lg:block absolute top-3 right-3 px-3 py-1.5 rounded-full bg-black/40 border border-white/5 text-[10px] text-stone-400">
-            Drag to rotate 360° • Scroll/Pinch to zoom • Tap any light or fan to toggle
-          </div>
         </section>
 
         {/* Right / Bottom Luxury Control Panel */}
@@ -523,6 +424,11 @@ export function App() {
           floorNames={floorLayers.map((l) => l.name)}
           selectedDeviceId={selectedDeviceId}
           liveMode={liveMode}
+          floorFilter={floorFilter}
+          onFloorFilterChange={(f) => {
+            setFloorFilter(f);
+            if (typeof f === 'number') setViewMode(`floor:${f}` as ViewMode);
+          }}
           onSelectDevice={setSelectedDeviceId}
           onToggleDevice={toggleDevice}
           onSetLevel={setDeviceLevel}
