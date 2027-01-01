@@ -360,11 +360,11 @@ export function App() {
             type="button"
             onClick={() => setInstallModalOpen(true)}
             className="flex items-center gap-1.5 px-2 sm:px-3 py-1.5 md:py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-xs font-medium text-emerald-200 transition"
-            title="Download / Install Full Offline App & Local/Internet Setup"
+            title="Update / Download Full Offline App & Local/Internet Setup"
           >
             <Download className="w-3.5 h-3.5 text-emerald-300" />
-            <span className="hidden sm:inline">Download App</span>
-            <span className="sm:hidden">Download</span>
+            <span className="hidden sm:inline">Update App</span>
+            <span className="sm:hidden">Update</span>
           </button>
 
           <button

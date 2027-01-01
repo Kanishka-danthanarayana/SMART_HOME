@@ -6,6 +6,7 @@ import {
   Globe,
   Link2,
   Lock,
+  RefreshCw,
   Smartphone,
   Wifi,
   X,
@@ -70,21 +71,24 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
   const [copiedLink, setCopiedLink] = useState(false);
   const [apkAvailable, setApkAvailable] = useState(false);
 
+  const isNativeShell =
+    window.location.protocol === 'capacitor:' ||
+    (window.location.hostname === 'localhost' && !window.location.port);
+
   React.useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || isNativeShell) {
+      setApkAvailable(false);
+      return;
+    }
     fetch('/downloads/aura-smart-home.apk', { method: 'HEAD' })
       .then((r) => {
         const ct = r.headers.get('content-type') || '';
         setApkAvailable(r.ok && !ct.includes('text/html'));
       })
       .catch(() => setApkAvailable(false));
-  }, [isOpen]);
+  }, [isOpen, isNativeShell]);
 
   if (!isOpen) return null;
-
-  const isNativeShell =
-    window.location.protocol === 'capacitor:' ||
-    (window.location.hostname === 'localhost' && !window.location.port);
   const shareUrl = `${window.location.origin}${
     customerSlug ? `/?home=${encodeURIComponent(customerSlug)}&app=1` : '/?app=1'
   }`;
@@ -156,74 +160,93 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
-          {/* Native Android App Download (Supports seamless Local ws:// + Remote wss://) */}
-          {!isNativeShell && (
-            <div className="p-4 rounded-xl bg-gradient-to-br from-emerald-500/15 to-sky-500/10 border border-emerald-400/30 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-emerald-200 flex items-center gap-1.5 text-sm">
-                  <Download className="w-4 h-4" /> Full Android Smart Home App (.apk)
-                </span>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-400/20 text-emerald-200 border border-emerald-400/30">
-                  Auto Wi-Fi + 4G
-                </span>
-              </div>
-              <p className="text-stone-300 leading-relaxed">
-                Install the full app on Android to operate{' '}
-                <strong className="text-white">without internet on home Wi-Fi</strong> and
-                automatically switch to <strong className="text-white">Internet (4G/5G)</strong>{' '}
-                when away.
-              </p>
-              <div className="flex flex-wrap gap-2 pt-1">
-                {apkAvailable ? (
-                  <a
-                    href="/downloads/aura-smart-home.apk"
-                    download="aura-smart-home.apk"
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold transition"
-                  >
-                    <Download className="w-3.5 h-3.5" /> Download Android App (.apk)
-                  </a>
-                ) : (
-                  <a
-                    href={GITHUB_APK_RELEASE_URL}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold transition"
-                  >
-                    <Download className="w-3.5 h-3.5" /> Download Android App (.apk)
-                  </a>
-                )}
-                {deferredPrompt && (
-                  <button
-                    type="button"
-                    onClick={handleInstallPwa}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-gold-400 hover:bg-gold-300 text-slate-950 font-semibold transition"
-                  >
-                    <Smartphone className="w-3.5 h-3.5" /> Install Offline App Now
-                  </button>
-                )}
-              </div>
-              {!apkAvailable && (
-                <p className="text-[11px] text-stone-300/90 leading-relaxed">
-                  Downloads the Android <code>.apk</code> from your GitHub Release (
-                  <a
-                    href={GITHUB_RELEASES_PAGE}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="underline text-emerald-300"
-                  >
-                    view build status
-                  </a>
-                  ). After installing, open the app and paste your Home Link below once to cache your 3D house offline.
-                </p>
+          {/* Native Android App Install / 1-Tap Update */}
+          <div className="p-4 rounded-xl bg-gradient-to-br from-emerald-500/15 to-sky-500/10 border border-emerald-400/30 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-emerald-200 flex items-center gap-1.5 text-sm">
+                <Download className="w-4 h-4" />{' '}
+                {isNativeShell ? 'Update Android App (.apk)' : 'Full Android Smart Home App (.apk)'}
+              </span>
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-400/20 text-emerald-200 border border-emerald-400/30">
+                {isNativeShell ? 'Latest Build' : 'Auto Wi-Fi + 4G'}
+              </span>
+            </div>
+            <p className="text-stone-300 leading-relaxed">
+              {isNativeShell ? (
+                <>
+                  Tap <strong className="text-white">Update App Now</strong> to download the latest{' '}
+                  <code>.apk</code> directly over your current app (keeps your home &amp; login), or refresh cached 3D blueprints.
+                </>
+              ) : (
+                <>
+                  Install the full app on Android to operate{' '}
+                  <strong className="text-white">without internet on home Wi-Fi</strong> and
+                  automatically switch to <strong className="text-white">Internet (4G/5G)</strong>{' '}
+                  when away.
+                </>
               )}
-              {!deferredPrompt && (
-                <p className="text-[11px] text-stone-400">
-                  iPhone / Safari: tap <strong>Share → Add to Home Screen</strong> to install the
-                  offline-cached app.
-                </p>
+            </p>
+            <div className="flex flex-wrap gap-2 pt-1">
+              {apkAvailable ? (
+                <a
+                  href="/downloads/aura-smart-home.apk"
+                  download="aura-smart-home.apk"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold transition"
+                >
+                  <Download className="w-3.5 h-3.5" />{' '}
+                  {isNativeShell ? 'Update App Now (.apk)' : 'Download Android App (.apk)'}
+                </a>
+              ) : (
+                <a
+                  href={GITHUB_APK_RELEASE_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold transition"
+                >
+                  <Download className="w-3.5 h-3.5" />{' '}
+                  {isNativeShell ? 'Update App Now (.apk)' : 'Download Android App (.apk)'}
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white/10 hover:bg-white/20 text-stone-100 font-semibold transition"
+              >
+                <RefreshCw className="w-3.5 h-3.5" /> Reload App
+              </button>
+              {!isNativeShell && deferredPrompt && (
+                <button
+                  type="button"
+                  onClick={handleInstallPwa}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-gold-400 hover:bg-gold-300 text-slate-950 font-semibold transition"
+                >
+                  <Smartphone className="w-3.5 h-3.5" /> Install Offline App Now
+                </button>
               )}
             </div>
-          )}
+            {!apkAvailable && (
+              <p className="text-[11px] text-stone-300/90 leading-relaxed">
+                Downloads the latest Android <code>.apk</code> from your GitHub Release (
+                <a
+                  href={GITHUB_RELEASES_PAGE}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline text-emerald-300"
+                >
+                  view build status
+                </a>
+                ).
+                {!isNativeShell &&
+                  ' After installing, open the app and paste your Home Link below once to cache your 3D house offline.'}
+              </p>
+            )}
+            {!isNativeShell && !deferredPrompt && (
+              <p className="text-[11px] text-stone-400">
+                iPhone / Safari: tap <strong>Share → Add to Home Screen</strong> to install the
+                offline-cached app.
+              </p>
+            )}
+          </div>
 
           {/* Switch / Link Customer Home Code (especially useful inside Android APK) */}
           <form
