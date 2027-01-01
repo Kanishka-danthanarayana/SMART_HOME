@@ -13,6 +13,8 @@ const config = {
   },
   android: {
     allowMixedContent: allowCleartext,
+    adjustMarginsForEdgeToEdge: 'force',
+    backgroundColor: '#050609',
   },
 };
 
