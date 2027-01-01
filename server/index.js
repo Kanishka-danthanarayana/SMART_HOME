@@ -203,7 +203,7 @@ export function createAuraServer(options = {}) {
   const server = http.createServer(async (req, res) => {
     try {
       res.setHeader('Access-Control-Allow-Origin', '*');
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
       res.setHeader(
         'Access-Control-Allow-Headers',
         'Content-Type, Authorization, X-Admin-Token, X-Home-Pin, X-Session-Token, X-Include-Secrets'
@@ -535,6 +535,31 @@ export function createAuraServer(options = {}) {
         }
         const entities = await haAdapter.getEntities('hub');
         sendJson(res, 200, { entities });
+        return;
+      }
+
+      if (safePath === '/api/hub/zigbee/permit' && req.method === 'POST') {
+        if (!requireAdminOrFailClosed(req, res)) return;
+        if (!haAdapter.isConfigured()) {
+          sendJson(res, 503, { error: 'Home Assistant is not configured (set HA_BASE_URL and HA_TOKEN)' });
+          return;
+        }
+        const body = await readBodyJson(req).catch(() => ({}));
+        const duration = Number(body.duration) || 120;
+        const result = await haAdapter.startZigbeePermit(duration);
+        sendJson(res, result.ok ? 200 : result.status || 502, result);
+        return;
+      }
+
+      if (safePath === '/api/hub/entities/test' && req.method === 'POST') {
+        if (!requireAdminOrFailClosed(req, res)) return;
+        if (!haAdapter.isConfigured()) {
+          sendJson(res, 503, { error: 'Home Assistant is not configured (set HA_BASE_URL and HA_TOKEN)' });
+          return;
+        }
+        const body = await readBodyJson(req);
+        const result = await haAdapter.testEntity(body.entityId, body.action || 'toggle');
+        sendJson(res, result.ok ? 200 : result.status || 502, result);
         return;
       }
 

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   Fan,
   Lightbulb,
+  Link2,
   Power,
   Snowflake,
   Sparkles,
@@ -18,6 +19,7 @@ interface ControlPanelProps {
   floorNames?: string[];
   selectedDeviceId: string | null;
   liveMode?: boolean;
+  pairConfigMode?: boolean;
   floorFilter?: 'all' | FloorLevel;
   onFloorFilterChange?: (next: 'all' | FloorLevel) => void;
   embeddedInHero?: boolean;
@@ -31,6 +33,7 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
   floorNames = ['Ground Floor', '1st Floor', '2nd Floor'],
   selectedDeviceId,
   liveMode = false,
+  pairConfigMode = false,
   floorFilter: controlledFloorFilter,
   onFloorFilterChange,
   embeddedInHero = false,
@@ -179,16 +182,18 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
             <div className="space-y-2">
               {roomDevices.map((dev) => {
                 const isSelected = selectedDeviceId === dev.id;
-                const isProposedBlocked = liveMode && dev.installationStatus === 'proposed';
+                const isProposedBlocked =
+                  !pairConfigMode && liveMode && dev.installationStatus === 'proposed';
+                const isPaired = Boolean(dev.entityId);
                 return (
                   <div
                     key={dev.id}
-                    onClick={() => onSelectDevice(dev.id)}
+                    onClick={() => (pairConfigMode ? onToggleDevice(dev.id) : onSelectDevice(dev.id))}
                     className={`rounded-xl p-3.5 cursor-pointer ${
                       dev.on ? 'luxury-card-active' : 'luxury-card'
                     } ${isSelected ? 'ring-1 ring-gold-300/50' : ''} ${
                       isProposedBlocked ? 'opacity-70' : ''
-                    }`}
+                    } ${pairConfigMode ? 'hover:border-emerald-400/50' : ''}`}
                   >
                     <div className="flex items-center justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
@@ -203,15 +208,31 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                           <p className="text-sm font-medium text-stone-100 truncate">
                             {dev.name}
                           </p>
-                          <div className="mt-0.5">{renderStatusLabel(dev)}</div>
+                          {pairConfigMode ? (
+                            <div className="mt-0.5 flex items-center gap-1.5 min-w-0">
+                              <span
+                                className={`inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded font-mono truncate max-w-[140px] ${
+                                  isPaired
+                                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/35'
+                                    : 'bg-amber-400/15 text-amber-200 border border-amber-400/35'
+                                }`}
+                              >
+                                {isPaired ? dev.entityId : 'Tap to Pair'}
+                              </span>
+                            </div>
+                          ) : (
+                            <div className="mt-0.5">{renderStatusLabel(dev)}</div>
+                          )}
                         </div>
                       </div>
 
                       <button
                         type="button"
-                        disabled={dev.syncState === 'pending' || isProposedBlocked}
+                        disabled={!pairConfigMode && (dev.syncState === 'pending' || isProposedBlocked)}
                         title={
-                          isProposedBlocked
+                          pairConfigMode
+                            ? `Configure & pair ${dev.name}`
+                            : isProposedBlocked
                             ? 'Proposed device — not physically installed yet'
                             : `Toggle ${dev.name}`
                         }
@@ -220,15 +241,19 @@ export const ControlPanel: React.FC<ControlPanelProps> = ({
                           onToggleDevice(dev.id);
                         }}
                         className={`w-9 h-9 rounded-full flex items-center justify-center transition-all shrink-0 disabled:opacity-45 disabled:cursor-not-allowed ${
-                          dev.syncState === 'failed' || dev.syncState === 'unavailable'
+                          pairConfigMode
+                            ? isPaired
+                              ? 'bg-emerald-500/25 text-emerald-200 border border-emerald-400/50 hover:bg-emerald-500/35'
+                              : 'bg-gold-400/20 text-gold-200 border border-gold-400/45 hover:bg-gold-400/35'
+                            : dev.syncState === 'failed' || dev.syncState === 'unavailable'
                             ? 'bg-rose-500/20 text-rose-300 border border-rose-400/40'
                             : dev.on
                             ? 'bg-gold-400 text-[#090a0f] shadow-[0_0_18px_rgba(232,199,135,0.45)]'
                             : 'bg-white/[0.07] text-stone-400 hover:bg-white/15 hover:text-white'
                         }`}
-                        aria-label={`Toggle ${dev.name}`}
+                        aria-label={pairConfigMode ? `Configure ${dev.name}` : `Toggle ${dev.name}`}
                       >
-                        <Power className="w-4 h-4" />
+                        {pairConfigMode ? <Link2 className="w-4 h-4" /> : <Power className="w-4 h-4" />}
                       </button>
                     </div>
                   </div>

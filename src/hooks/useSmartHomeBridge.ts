@@ -834,11 +834,21 @@ export function useSmartHomeBridge() {
     setLastEvent(`Loaded 3D Model from CAD: ${bp.projectName || 'Custom Blueprint'}`);
   }, []);
 
-  // Installer-only Home Assistant entity discovery & mapping
+  // Installer-only Home Assistant entity discovery, pairing, testing & 1-click Hub+Cloud mapping
+  const getHubBaseOrigin = useCallback((): string => {
+    const prefix = getCloudOriginPrefix();
+    if (prefix) return prefix;
+    if (typeof window !== 'undefined' && window.location.origin === DEFAULT_CLOUD_ORIGIN) {
+      if (config.remoteHubUrl) return config.remoteHubUrl.replace(/\/+$/, '');
+      if (config.localHubUrl) return config.localHubUrl.replace(/\/+$/, '');
+    }
+    return '';
+  }, [config.localHubUrl, config.remoteHubUrl]);
+
   const fetchHaEntities = useCallback(
     async (adminToken: string): Promise<HomeAssistantEntitySummary[]> => {
-      const prefix = getCloudOriginPrefix();
-      const res = await fetch(`${prefix}/api/hub/entities`, {
+      const base = getHubBaseOrigin();
+      const res = await fetch(`${base}/api/hub/entities`, {
         headers: { 'X-Admin-Token': adminToken },
         cache: 'no-store',
       });
@@ -846,7 +856,43 @@ export function useSmartHomeBridge() {
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       return (data.entities || []) as HomeAssistantEntitySummary[];
     },
-    []
+    [getHubBaseOrigin]
+  );
+
+  const startZigbeePermit = useCallback(
+    async (adminToken: string, duration = 120): Promise<{ ok: boolean; protocol?: string; duration?: number; error?: string }> => {
+      const base = getHubBaseOrigin();
+      const res = await fetch(`${base}/api/hub/zigbee/permit`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Admin-Token': adminToken,
+        },
+        body: JSON.stringify({ duration }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      return data;
+    },
+    [getHubBaseOrigin]
+  );
+
+  const testHaEntity = useCallback(
+    async (adminToken: string, entityId: string, action: 'toggle' | 'turn_on' | 'turn_off' = 'toggle') => {
+      const base = getHubBaseOrigin();
+      const res = await fetch(`${base}/api/hub/entities/test`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Admin-Token': adminToken,
+        },
+        body: JSON.stringify({ entityId, action }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      return data as { ok: boolean; entityId: string; state?: HomeAssistantEntitySummary | null };
+    },
+    [getHubBaseOrigin]
   );
 
   const saveDeviceMappings = useCallback(
@@ -863,8 +909,8 @@ export function useSmartHomeBridge() {
       }>,
       adminToken: string
     ) => {
-      const prefix = getCloudOriginPrefix();
-      const res = await fetch(`${prefix}/api/homes/${encodeURIComponent(homeId)}/mappings`, {
+      const base = getHubBaseOrigin();
+      const res = await fetch(`${base}/api/homes/${encodeURIComponent(homeId)}/mappings`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -898,7 +944,164 @@ export function useSmartHomeBridge() {
       setLastEvent(`Saved ${updates.length} device mapping(s) to ${homeId}`);
       return data;
     },
+    [getHubBaseOrigin]
+  );
+
+  const updateDeviceLocal = useCallback(
+    (
+      deviceId: string,
+      patch: Partial<Pick<SmartDevice, 'name' | 'room' | 'entityId' | 'installationStatus' | 'position' | 'floor'>>
+    ) => {
+      setConfig((prev) => {
+        const nextDevices = prev.devices.map((d) => {
+          if (d.id !== deviceId && d.deviceId !== deviceId) return d;
+          return {
+            ...d,
+            ...patch,
+            integration: 'home_assistant' as const,
+          };
+        });
+        const nextBp = prev.cadBlueprint
+          ? {
+              ...prev.cadBlueprint,
+              smartDevices: (prev.cadBlueprint.smartDevices || []).map((sd) => {
+                const key = sd.deviceId || sd.id;
+                if (key !== deviceId) return sd;
+                return {
+                  ...sd,
+                  ...(patch.name !== undefined ? { name: patch.name } : {}),
+                  ...(patch.room !== undefined ? { room: patch.room } : {}),
+                  ...(patch.entityId !== undefined ? { entityId: patch.entityId } : {}),
+                  ...(patch.installationStatus !== undefined
+                    ? { installationStatus: patch.installationStatus }
+                    : {}),
+                  ...(patch.position ? { x: patch.position.x, y: patch.position.z } : {}),
+                };
+              }),
+            }
+          : prev.cadBlueprint;
+        return {
+          ...prev,
+          cadBlueprint: nextBp,
+          devices: nextDevices,
+        };
+      });
+    },
     []
+  );
+
+  const saveSingleDeviceEverywhere = useCallback(
+    async ({
+      device,
+      homeId,
+      adminToken,
+      syncCloud = true,
+    }: {
+      device: SmartDevice;
+      homeId: string;
+      adminToken: string;
+      syncCloud?: boolean;
+    }): Promise<{ hubSaved: boolean; cloudSaved: boolean; hubError?: string; cloudError?: string }> => {
+      const stableId = device.deviceId || device.id;
+      updateDeviceLocal(stableId, {
+        name: device.name,
+        room: device.room,
+        entityId: device.entityId || '',
+        installationStatus: device.installationStatus || 'proposed',
+        position: device.position,
+      });
+
+      let hubSaved = false;
+      let cloudSaved = false;
+      let hubError: string | undefined;
+      let cloudError: string | undefined;
+
+      const hubBase = getHubBaseOrigin();
+      try {
+        const res = await fetch(`${hubBase}/api/homes/${encodeURIComponent(homeId)}/mappings`, {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Admin-Token': adminToken,
+          },
+          body: JSON.stringify({
+            mappings: [
+              {
+                deviceId: stableId,
+                displayName: device.name,
+                roomId: device.room,
+                deviceType: device.type,
+                floor: device.floor,
+                entityId: (device.entityId || '').trim(),
+                installationStatus: device.installationStatus || 'proposed',
+              },
+            ],
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        hubSaved = true;
+      } catch (err) {
+        hubError = err instanceof Error ? err.message : 'Hub save failed';
+      }
+
+      if (syncCloud && customerSlug) {
+        const cloudUrls = new Set<string>();
+        if (typeof window !== 'undefined' && window.location.protocol !== 'capacitor:') {
+          cloudUrls.add(window.location.origin);
+        }
+        cloudUrls.add(DEFAULT_CLOUD_ORIGIN);
+        const patchBody = JSON.stringify({
+          deviceUpdates: [
+            {
+              deviceId: stableId,
+              name: device.name,
+              room: device.room,
+              entityId: (device.entityId || '').trim(),
+              installationStatus: device.installationStatus || 'proposed',
+              position: device.position,
+            },
+          ],
+        });
+
+        for (const origin of cloudUrls) {
+          try {
+            const res = await fetch(`${origin}/api/projects/${encodeURIComponent(customerSlug)}`, {
+              method: 'PATCH',
+              headers: {
+                'Content-Type': 'application/json',
+                'X-Admin-Token': adminToken,
+              },
+              body: patchBody,
+            });
+            if (res.ok) {
+              cloudSaved = true;
+            } else if (origin === DEFAULT_CLOUD_ORIGIN) {
+              const data = await res.json().catch(() => ({}));
+              cloudError = data.error || `Cloud HTTP ${res.status}`;
+            }
+          } catch (err) {
+            if (origin === DEFAULT_CLOUD_ORIGIN) {
+              cloudError = err instanceof Error ? err.message : 'Cloud unreachable';
+            }
+          }
+        }
+      }
+
+      if (hubSaved || cloudSaved) {
+        setLastEvent(
+          `Saved "${device.name}"${device.entityId ? ` → ${device.entityId}` : ''} (${[
+            hubSaved ? 'Hub ✓' : '',
+            cloudSaved ? 'Cloud ✓' : '',
+          ]
+            .filter(Boolean)
+            .join(' · ')})`
+        );
+      }
+
+      return { hubSaved, cloudSaved, hubError, cloudError };
+    },
+    [customerSlug, getHubBaseOrigin, updateDeviceLocal]
   );
 
   const applyCloudProjectPayload = useCallback(
@@ -1297,7 +1500,11 @@ export function useSmartHomeBridge() {
       if (activeHomeId && authToken) connectBackendWs(activeHomeId, authToken, true);
     },
     fetchHaEntities,
+    startZigbeePermit,
+    testHaEntity,
     saveDeviceMappings,
+    updateDeviceLocal,
+    saveSingleDeviceEverywhere,
     toggleDevice,
     setDeviceLevel,
     applyScene,

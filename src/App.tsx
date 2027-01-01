@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   KeyRound,
+  Link2,
   Sparkles,
   Wrench,
   Zap,
@@ -17,10 +18,11 @@ import { LuxuryHome3D } from './components/LuxuryHome3D';
 import { ControlPanel } from './components/ControlPanel';
 import { SceneControlsBar } from './components/SceneControlsBar';
 import { InstallerModal } from './components/InstallerModal';
+import { DevicePairModal } from './components/DevicePairModal';
 import { BeforeInstallPromptEvent, InstallAppModal } from './components/InstallAppModal';
 import { LandingPortal } from './components/LandingPortal';
 import { useSmartHomeBridge } from './hooks/useSmartHomeBridge';
-import { DeviceType, FloorLevel, ViewMode } from './types';
+import { DeviceType, FloorLevel, SmartDevice, ViewMode } from './types';
 
 export function App() {
   const {
@@ -45,7 +47,11 @@ export function App() {
     connectToHub,
     reconnectNow,
     fetchHaEntities,
+    startZigbeePermit,
+    testHaEntity,
     saveDeviceMappings,
+    updateDeviceLocal,
+    saveSingleDeviceEverywhere,
     toggleDevice,
     setDeviceLevel,
     applyScene,
@@ -84,6 +90,15 @@ export function App() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [pinEntry, setPinEntry] = useState('');
   const [clickToPlaceActive, setClickToPlaceActive] = useState(false);
+  const [pairConfigMode, setPairConfigMode] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('pair') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [pairModalDeviceId, setPairModalDeviceId] = useState<string | null>(null);
+  const [repositionDevice, setRepositionDevice] = useState<SmartDevice | null>(null);
   const [signInOpen, setSignInOpen] = useState(false);
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
@@ -159,6 +174,17 @@ export function App() {
     .reduce((sum, d) => sum + d.wattage, 0);
 
   const handlePlaceDevice = (floor: FloorLevel, x: number, z: number) => {
+    if (repositionDevice) {
+      const targetId = repositionDevice.id;
+      updateDeviceLocal(targetId, {
+        floor,
+        position: { x: Number(x.toFixed(2)), z: Number(z.toFixed(2)) },
+      });
+      setRepositionDevice(null);
+      setPairModalDeviceId(targetId);
+      setSelectedDeviceId(targetId);
+      return;
+    }
     addDevice({
       name: pendingDeviceTemplate.name || 'Smart Switch',
       room: pendingDeviceTemplate.room || 'Custom Room',
@@ -172,6 +198,20 @@ export function App() {
     });
     setClickToPlaceActive(false);
   };
+
+  const handleDeviceTapOrPair = (id: string) => {
+    if (pairConfigMode && !isLockedCustomerApp) {
+      setSelectedDeviceId(id);
+      setPairModalDeviceId(id);
+      return;
+    }
+    toggleDevice(id);
+  };
+
+  const activePairDevice =
+    pairModalDeviceId
+      ? config.devices.find((d) => d.id === pairModalDeviceId || d.deviceId === pairModalDeviceId) || null
+      : null;
 
   return (
     <div className="relative w-full h-full flex flex-col bg-[#050609] overflow-hidden">
@@ -328,15 +368,35 @@ export function App() {
           </button>
 
           {!isLockedCustomerApp && (
-            <button
-              type="button"
-              onClick={() => setInstallerOpen(true)}
-              className="flex items-center gap-1.5 px-2.5 md:px-3 py-1.5 md:py-2 rounded-xl bg-white/[0.05] hover:bg-gold-400/20 border border-white/10 hover:border-gold-400/40 text-xs font-medium text-stone-300 transition"
-              title="Installer & Footprint Studio"
-            >
-              <Wrench className="w-3.5 h-3.5 text-gold-300" />
-              <span className="hidden sm:inline">Setup</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setRepositionDevice(null);
+                  setPairConfigMode((v) => !v);
+                }}
+                className={`flex items-center gap-1.5 px-2.5 md:px-3 py-1.5 md:py-2 rounded-xl border text-xs font-semibold transition ${
+                  pairConfigMode
+                    ? 'bg-emerald-400 text-slate-950 border-emerald-300 shadow-[0_0_16px_rgba(52,211,153,0.45)]'
+                    : 'bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-400/35 text-emerald-200'
+                }`}
+                title="Click any bulb in 3D or Rooms to pair & configure physical wall switch"
+              >
+                <Link2 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{pairConfigMode ? 'Done Mapping' : 'Pair & Map'}</span>
+                <span className="sm:hidden">{pairConfigMode ? 'Done' : 'Pair'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setInstallerOpen(true)}
+                className="flex items-center gap-1.5 px-2.5 md:px-3 py-1.5 md:py-2 rounded-xl bg-white/[0.05] hover:bg-gold-400/20 border border-white/10 hover:border-gold-400/40 text-xs font-medium text-stone-300 transition"
+                title="Installer & Footprint Studio"
+              >
+                <Wrench className="w-3.5 h-3.5 text-gold-300" />
+                <span className="hidden sm:inline">Setup</span>
+              </button>
+            </>
           )}
         </div>
       </header>
@@ -350,48 +410,76 @@ export function App() {
               cadBlueprint={config.cadBlueprint}
               devices={config.devices}
               viewMode={
-                clickToPlaceActive
+                repositionDevice
+                  ? (`floor:${repositionDevice.floor}` as ViewMode)
+                  : clickToPlaceActive
                   ? (`floor:${pendingDeviceTemplate.floor}` as ViewMode)
                   : viewMode
               }
               timeOfDay={timeOfDay}
-              autoRotate={autoRotate && !clickToPlaceActive}
+              autoRotate={autoRotate && !clickToPlaceActive && !repositionDevice}
               hideRoofs={hideRoofs}
               selectedDeviceId={selectedDeviceId}
-              installerMode={clickToPlaceActive}
-              activeInstallFloor={pendingDeviceTemplate.floor}
-              onToggleDevice={toggleDevice}
-              onSelectDevice={setSelectedDeviceId}
+              installerMode={clickToPlaceActive || Boolean(repositionDevice)}
+              activeInstallFloor={
+                repositionDevice ? repositionDevice.floor : pendingDeviceTemplate.floor
+              }
+              onToggleDevice={handleDeviceTapOrPair}
+              onSelectDevice={(id) =>
+                pairConfigMode && !isLockedCustomerApp
+                  ? handleDeviceTapOrPair(id)
+                  : setSelectedDeviceId(id)
+              }
               onPlaceDevice={handlePlaceDevice}
             />
 
             {/* Top-Left Live Status Toast */}
-            <div className="pointer-events-none absolute top-3 left-3 right-3 flex items-center justify-between">
-              <div className="px-3 py-1.5 rounded-full luxury-glass text-[11px] text-stone-300 flex items-center gap-2 max-w-[75%] truncate">
-                <span className="w-1.5 h-1.5 rounded-full bg-gold-400 animate-pulse shrink-0" />
+            <div className="pointer-events-none absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
+              <div
+                className={`px-3 py-1.5 rounded-full luxury-glass text-[11px] flex items-center gap-2 max-w-[75%] truncate ${
+                  pairConfigMode ? 'border border-emerald-400/45 text-emerald-200' : 'text-stone-300'
+                }`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full animate-pulse shrink-0 ${
+                    pairConfigMode ? 'bg-emerald-400' : 'bg-gold-400'
+                  }`}
+                />
                 <span className="truncate">
-                  {clickToPlaceActive
+                  {repositionDevice
+                    ? `Tap new floor position on ${
+                        floorLayers[repositionDevice.floor]?.name || `Floor ${repositionDevice.floor}`
+                      } for "${repositionDevice.name}"`
+                    : clickToPlaceActive
                     ? `Tap anywhere on ${
                         floorLayers[pendingDeviceTemplate.floor]?.name || `Floor ${pendingDeviceTemplate.floor}`
                       } to place "${pendingDeviceTemplate.name}"`
+                    : pairConfigMode
+                    ? 'PAIR & MAP MODE · Tap any bulb in 3D or Rooms to pair wall switch'
                     : lastEvent}
                 </span>
               </div>
 
-              {clickToPlaceActive && (
+              {(clickToPlaceActive || repositionDevice) && (
                 <button
                   type="button"
-                  onClick={() => setClickToPlaceActive(false)}
+                  onClick={() => {
+                    if (repositionDevice) setPairModalDeviceId(repositionDevice.id);
+                    setRepositionDevice(null);
+                    setClickToPlaceActive(false);
+                  }}
                   className="pointer-events-auto px-3 py-1.5 rounded-full bg-rose-500 text-white text-xs font-semibold"
                 >
-                  Cancel Placement
+                  Cancel Move
                 </button>
               )}
             </div>
 
             {/* Touch Hint */}
             <div className="pointer-events-none hidden lg:block absolute top-3 right-3 px-3 py-1.5 rounded-full bg-black/40 border border-white/5 text-[10px] text-stone-400">
-              Drag 360° • Scroll/Pinch • Tap any bulb
+              {pairConfigMode
+                ? 'Pair Mode: Tap any bulb to configure'
+                : 'Drag 360° • Scroll/Pinch • Tap any bulb'}
             </div>
           </div>
 
@@ -424,16 +512,46 @@ export function App() {
           floorNames={floorLayers.map((l) => l.name)}
           selectedDeviceId={selectedDeviceId}
           liveMode={liveMode}
+          pairConfigMode={pairConfigMode && !isLockedCustomerApp}
           floorFilter={floorFilter}
           onFloorFilterChange={(f) => {
             setFloorFilter(f);
             if (typeof f === 'number') setViewMode(`floor:${f}` as ViewMode);
           }}
           onSelectDevice={setSelectedDeviceId}
-          onToggleDevice={toggleDevice}
+          onToggleDevice={handleDeviceTapOrPair}
           onSetLevel={setDeviceLevel}
         />
       </main>
+
+      {/* Click-to-Pair Physical Switch Configuration Popup */}
+      <DevicePairModal
+        device={activePairDevice}
+        floorName={
+          activePairDevice
+            ? floorLayers[activePairDevice.floor]?.name || `Floor ${activePairDevice.floor}`
+            : ''
+        }
+        homeId={config.homeId || activeHomeId || 'home_01'}
+        customerSlug={customerSlug}
+        onClose={() => setPairModalDeviceId(null)}
+        onFetchHaEntities={fetchHaEntities}
+        onStartZigbeePermit={startZigbeePermit}
+        onTestHaEntity={testHaEntity}
+        onSaveDevice={saveSingleDeviceEverywhere}
+        onRequestRepositionIn3D={(snapshot) => {
+          updateDeviceLocal(snapshot.id, {
+            name: snapshot.name,
+            room: snapshot.room,
+            entityId: snapshot.entityId,
+            installationStatus: snapshot.installationStatus,
+            position: snapshot.position,
+          });
+          setPairModalDeviceId(null);
+          setRepositionDevice(snapshot);
+        }}
+        onRemoveDevice={removeDevice}
+      />
 
       {/* Installer & Footprint Studio Modal */}
       <InstallerModal

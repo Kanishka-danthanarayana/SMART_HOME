@@ -382,6 +382,70 @@ export function createHomeAssistantAdapter({
     };
   }
 
+  async function startZigbeePermit(durationSec = 120) {
+    assertConfigured();
+    const duration = Math.min(254, Math.max(15, Math.round(Number(durationSec) || 120)));
+    const res = await haFetch('/api/services/zha/permit', {
+      method: 'POST',
+      body: JSON.stringify({ duration }),
+    });
+    if (res.ok) {
+      return { ok: true, protocol: 'zha', duration };
+    }
+    const z2mRes = await haFetch('/api/services/mqtt/publish', {
+      method: 'POST',
+      body: JSON.stringify({
+        topic: 'zigbee2mqtt/bridge/request/permit_join',
+        payload: JSON.stringify({ value: true, time: duration }),
+      }),
+    });
+    if (z2mRes.ok) {
+      return { ok: true, protocol: 'zigbee2mqtt', duration };
+    }
+    const detail = await res.text().catch(() => '');
+    return {
+      ok: false,
+      status: res.status || 502,
+      error:
+        detail ||
+        `Zigbee pairing unavailable (HTTP ${res.status}). Enable ZHA or Zigbee2MQTT in Home Assistant first.`,
+    };
+  }
+
+  async function testEntity(entityId, action = 'toggle') {
+    assertConfigured();
+    const eid = String(entityId || '').trim().toLowerCase();
+    if (!ENTITY_ID_RE.test(eid)) {
+      throw new ValidationError(`Invalid entity_id format: "${entityId}"`);
+    }
+    const domain = eid.split('.')[0];
+    if (!SUPPORTED_DOMAINS.has(domain)) {
+      throw new ValidationError(`Domain "${domain}" is not allowed for visual test`);
+    }
+    const act = action === 'turn_on' || action === 'turn_off' ? action : 'toggle';
+    const service = domain === 'cover' ? (act === 'turn_off' ? 'close_cover' : 'open_cover') : act;
+    const res = await haFetch(`/api/services/${domain}/${service}`, {
+      method: 'POST',
+      body: JSON.stringify({ entity_id: eid }),
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      return {
+        ok: false,
+        entityId: eid,
+        status: res.status,
+        error: text ? `Home Assistant HTTP ${res.status}: ${text.slice(0, 160)}` : `HTTP ${res.status}`,
+      };
+    }
+    let state = null;
+    try {
+      state = await getState('hub', eid);
+    } catch {
+      // ignore follow-up read error
+    }
+    return { ok: true, entityId: eid, action: service, state };
+  }
+
   return {
     isConfigured: () => configured,
     getConnectionStatus: () => wsStatus,
@@ -389,6 +453,8 @@ export function createHomeAssistantAdapter({
     getEntities,
     getState,
     callAction,
+    startZigbeePermit,
+    testEntity,
     subscribeToStates,
   };
 }

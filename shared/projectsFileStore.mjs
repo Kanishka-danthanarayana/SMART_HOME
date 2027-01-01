@@ -528,6 +528,68 @@ export async function handleProjectsApiRequest({
       return true;
     }
 
+    if (req.method === 'PATCH') {
+      if (!checkAdminGate(req, res, adminToken, allowInsecureDev)) return true;
+      const row =
+        (slug && db[slug]) ||
+        (uname && Object.values(db).find((r) => sanitizeUsername(r?.username || '') === uname)) ||
+        null;
+      if (!row) {
+        sendJson(res, 404, { error: `Project "${rawSlug}" not found` });
+        return true;
+      }
+      try {
+        const body = await readBodyJson(req);
+        const updates = Array.isArray(body.deviceUpdates) ? body.deviceUpdates : [];
+        const byId = new Map();
+        updates.forEach((u) => {
+          const id = String(u?.deviceId || u?.id || '').trim();
+          if (id) byId.set(id, u);
+        });
+
+        const patchDev = (d, isCad) => {
+          const key = String(d?.deviceId || d?.id || '').trim();
+          const u = byId.get(key);
+          if (!u) return d;
+          const next = { ...d };
+          if (u.name !== undefined) next.name = String(u.name);
+          if (u.room !== undefined) next.room = String(u.room);
+          if (u.entityId !== undefined) next.entityId = String(u.entityId).trim();
+          if (u.installationStatus !== undefined) {
+            next.installationStatus = u.installationStatus === 'installed' ? 'installed' : 'proposed';
+          }
+          if (!isCad) next.integration = 'home_assistant';
+          if (u.position && Number.isFinite(Number(u.position.x)) && Number.isFinite(Number(u.position.z))) {
+            if (isCad) {
+              next.x = Number(u.position.x);
+              next.y = Number(u.position.z);
+            } else {
+              next.position = { ...(d.position || {}), x: Number(u.position.x), z: Number(u.position.z) };
+            }
+          }
+          return next;
+        };
+
+        if (Array.isArray(row.homeConfig?.devices)) {
+          row.homeConfig.devices = row.homeConfig.devices.map((d) => patchDev(d, false));
+        }
+        if (Array.isArray(row.aiBlueprint?.smartDevices)) {
+          row.aiBlueprint.smartDevices = row.aiBlueprint.smartDevices.map((d) => patchDev(d, true));
+        }
+        if (Array.isArray(row.cadProject?.devices)) {
+          row.cadProject.devices = row.cadProject.devices.map((d) => patchDev(d, true));
+        }
+        if (body.localHubUrl !== undefined) row.localHubUrl = String(body.localHubUrl).trim();
+        if (body.remoteHubUrl !== undefined) row.remoteHubUrl = String(body.remoteHubUrl).trim();
+        row.updatedAt = Date.now();
+        writeDb(storePath, db);
+        sendJson(res, 200, { ok: true, slug: row.slug, updatedAt: row.updatedAt, updatedCount: byId.size });
+      } catch {
+        sendJson(res, 400, { error: 'Invalid PATCH payload' });
+      }
+      return true;
+    }
+
     if (req.method === 'DELETE') {
       if (!checkAdminGate(req, res, adminToken, allowInsecureDev)) return true;
       delete db[slug];

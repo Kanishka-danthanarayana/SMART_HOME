@@ -92,6 +92,11 @@ export async function startMockHomeAssistant({ token = 'ha_test_secret_token', i
       req.on('data', (c) => chunks.push(c));
       req.on('end', () => {
         const body = JSON.parse(Buffer.concat(chunks).toString('utf-8') || '{}');
+        if (domain === 'zha' && service === 'permit') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify([{ duration: body.duration || 120 }]));
+          return;
+        }
         const eid = body.entity_id;
         if (!eid || !states.has(eid)) {
           res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -99,7 +104,10 @@ export async function startMockHomeAssistant({ token = 'ha_test_secret_token', i
           return;
         }
         let updated;
-        if (service === 'turn_on') {
+        if (service === 'toggle') {
+          const cur = states.get(eid);
+          updated = updateEntity(eid, cur?.state === 'on' ? 'off' : 'on');
+        } else if (service === 'turn_on') {
           const patch = {};
           if (typeof body.brightness_pct === 'number') {
             patch.brightness = Math.round((body.brightness_pct / 100) * 255);

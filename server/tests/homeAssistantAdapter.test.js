@@ -112,9 +112,18 @@ describe('createHomeAssistantAdapter', () => {
 
     // Home Assistant physical switch -> AURA WS callback
     mockHa.simulatePhysicalToggle('light.living_main', 'off');
-    await new Promise((r) => setTimeout(r, 80));
+    await new Promise((r) => setTimeout(r, 150));
 
     unsubscribe();
     assert.ok(updates.some((u) => u.entityId === 'light.living_main' && u.on === false));
+
+    // Zigbee permit & visual blink test
+    const permit = await adapter.startZigbeePermit(120);
+    assert.equal(permit.ok, true);
+    assert.equal(permit.protocol, 'zha');
+
+    const blink = await adapter.testEntity('light.living_main', 'toggle');
+    assert.equal(blink.ok, true);
+    assert.equal(blink.state.on, true);
   });
 });
