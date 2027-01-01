@@ -200,7 +200,7 @@ export function App() {
   };
 
   const handleDeviceTapOrPair = (id: string) => {
-    if (pairConfigMode && !isLockedCustomerApp) {
+    if (pairConfigMode) {
       setSelectedDeviceId(id);
       setPairModalDeviceId(id);
       return;
@@ -367,36 +367,33 @@ export function App() {
             <span className="sm:hidden">Download</span>
           </button>
 
-          {!isLockedCustomerApp && (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  setRepositionDevice(null);
-                  setPairConfigMode((v) => !v);
-                }}
-                className={`flex items-center gap-1.5 px-2.5 md:px-3 py-1.5 md:py-2 rounded-xl border text-xs font-semibold transition ${
-                  pairConfigMode
-                    ? 'bg-emerald-400 text-slate-950 border-emerald-300 shadow-[0_0_16px_rgba(52,211,153,0.45)]'
-                    : 'bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-400/35 text-emerald-200'
-                }`}
-                title="Click any bulb in 3D or Rooms to pair & configure physical wall switch"
-              >
-                <Link2 className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">{pairConfigMode ? 'Done Mapping' : 'Pair & Map'}</span>
-                <span className="sm:hidden">{pairConfigMode ? 'Done' : 'Pair'}</span>
-              </button>
+          <button
+            type="button"
+            onClick={() => {
+              setRepositionDevice(null);
+              setPairConfigMode((v) => !v);
+            }}
+            className={`flex items-center gap-1.5 px-2.5 md:px-3 py-1.5 md:py-2 rounded-xl border text-xs font-semibold transition ${
+              pairConfigMode
+                ? 'bg-emerald-400 text-slate-950 border-emerald-300 shadow-[0_0_16px_rgba(52,211,153,0.45)]'
+                : 'bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-400/35 text-emerald-200'
+            }`}
+            title="Click any bulb in 3D or Rooms to pair & configure physical wall switch"
+          >
+            <Link2 className="w-3.5 h-3.5" />
+            <span>{pairConfigMode ? 'Done' : 'Configure'}</span>
+          </button>
 
-              <button
-                type="button"
-                onClick={() => setInstallerOpen(true)}
-                className="flex items-center gap-1.5 px-2.5 md:px-3 py-1.5 md:py-2 rounded-xl bg-white/[0.05] hover:bg-gold-400/20 border border-white/10 hover:border-gold-400/40 text-xs font-medium text-stone-300 transition"
-                title="Installer & Footprint Studio"
-              >
-                <Wrench className="w-3.5 h-3.5 text-gold-300" />
-                <span className="hidden sm:inline">Setup</span>
-              </button>
-            </>
+          {!isLockedCustomerApp && (
+            <button
+              type="button"
+              onClick={() => setInstallerOpen(true)}
+              className="flex items-center gap-1.5 px-2.5 md:px-3 py-1.5 md:py-2 rounded-xl bg-white/[0.05] hover:bg-gold-400/20 border border-white/10 hover:border-gold-400/40 text-xs font-medium text-stone-300 transition"
+              title="Installer & Footprint Studio"
+            >
+              <Wrench className="w-3.5 h-3.5 text-gold-300" />
+              <span className="hidden sm:inline">Setup</span>
+            </button>
           )}
         </div>
       </header>
@@ -426,9 +423,7 @@ export function App() {
               }
               onToggleDevice={handleDeviceTapOrPair}
               onSelectDevice={(id) =>
-                pairConfigMode && !isLockedCustomerApp
-                  ? handleDeviceTapOrPair(id)
-                  : setSelectedDeviceId(id)
+                pairConfigMode ? handleDeviceTapOrPair(id) : setSelectedDeviceId(id)
               }
               onPlaceDevice={handlePlaceDevice}
             />
@@ -455,7 +450,7 @@ export function App() {
                         floorLayers[pendingDeviceTemplate.floor]?.name || `Floor ${pendingDeviceTemplate.floor}`
                       } to place "${pendingDeviceTemplate.name}"`
                     : pairConfigMode
-                    ? 'PAIR & MAP MODE · Tap any bulb in 3D or Rooms to pair wall switch'
+                    ? 'CONFIGURE MODE · Tap any bulb in 3D or Rooms to pair wall switch'
                     : lastEvent}
                 </span>
               </div>
@@ -512,7 +507,7 @@ export function App() {
           floorNames={floorLayers.map((l) => l.name)}
           selectedDeviceId={selectedDeviceId}
           liveMode={liveMode}
-          pairConfigMode={pairConfigMode && !isLockedCustomerApp}
+          pairConfigMode={pairConfigMode}
           floorFilter={floorFilter}
           onFloorFilterChange={(f) => {
             setFloorFilter(f);
