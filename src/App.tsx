@@ -321,7 +321,7 @@ export function App() {
                 <span className="hidden md:inline">Sign Out</span>
               </button>
             </div>
-          ) : (
+          ) : !customerSlug ? (
             <button
               type="button"
               onClick={() => {
@@ -334,7 +334,7 @@ export function App() {
               <LogIn className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Sign In</span>
             </button>
-          )}
+          ) : null}
 
           {(customerSlug || authUser) && (
             <button
@@ -567,19 +567,16 @@ export function App() {
         setPendingDeviceTemplate={setPendingDeviceTemplate}
       />
 
-      {/* Download / Offline App Install Modal */}
+      {/* Clean Update App Modal */}
       <InstallAppModal
         isOpen={installModalOpen}
         onClose={() => setInstallModalOpen(false)}
         homeName={config.homeName}
         customerSlug={customerSlug}
-        localHubUrl={config.localHubUrl}
-        remoteHubUrl={config.remoteHubUrl}
         connectionStatus={connectionStatus}
         connectionMode={connectionMode}
         deferredPrompt={deferredPrompt}
         onClearPrompt={() => setDeferredPrompt(null)}
-        onLinkHome={linkHomeFromCode}
       />
         </>
       )}
@@ -798,7 +795,7 @@ export function App() {
                 <span className="hidden md:inline">Sign Out</span>
               </button>
             </div>
-          ) : (
+          ) : !customerSlug ? (
             <button
               type="button"
               onClick={() => {
@@ -811,7 +808,7 @@ export function App() {
               <LogIn className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Sign In</span>
             </button>
-          )}
+          ) : null}
 
           <button
             type="button"

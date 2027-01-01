@@ -59,6 +59,16 @@ jobs:
             fs.writeFileSync(p, xml, "utf8");
           ' "$MANIFEST"
 
+      - name: Use persistent Android debug keystore if configured
+        env:
+          ANDROID_DEBUG_KEYSTORE_BASE64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_DEBUG_KEYSTORE_BASE64" ]; then
+            mkdir -p ~/.android
+            echo "$ANDROID_DEBUG_KEYSTORE_BASE64" | base64 -d > ~/.android/debug.keystore
+            echo "Restored persistent debug.keystore for seamless in-place APK updates."
+          fi
+
       - name: Build Debug APK
         working-directory: android
         run: |
