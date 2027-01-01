@@ -49,7 +49,6 @@ export function App() {
     fetchHaEntities,
     startZigbeePermit,
     testHaEntity,
-    saveDeviceMappings,
     updateDeviceLocal,
     saveSingleDeviceEverywhere,
     toggleDevice,
@@ -555,12 +554,13 @@ export function App() {
         config={config}
         setConfig={setConfig}
         onConnectHub={connectToHub}
+        onOpenConfigureMode={() => {
+          setRepositionDevice(null);
+          setPairConfigMode(true);
+        }}
         onAddDevice={addDevice}
-        onRemoveDevice={removeDevice}
         onImportCadBlueprint={importCadBlueprint}
         onResetDefault={resetToDefault}
-        onFetchHaEntities={fetchHaEntities}
-        onSaveDeviceMappings={saveDeviceMappings}
         clickToPlaceActive={clickToPlaceActive}
         setClickToPlaceActive={setClickToPlaceActive}
         pendingDeviceTemplate={pendingDeviceTemplate}

@@ -4,22 +4,18 @@ import {
   Download,
   Plus,
   RotateCcw,
-  Trash2,
   Upload,
   Wrench,
   X,
   Server,
   Box,
-  RefreshCw,
   Link2,
 } from 'lucide-react';
 import {
   CadBlueprint,
   DeviceType,
   FloorLevel,
-  HomeAssistantEntitySummary,
   HomeConfig,
-  InstallationStatus,
   SmartDevice,
 } from '../types';
 
@@ -29,24 +25,10 @@ interface InstallerModalProps {
   config: HomeConfig;
   setConfig: React.Dispatch<React.SetStateAction<HomeConfig>>;
   onConnectHub: () => void;
+  onOpenConfigureMode: () => void;
   onAddDevice: (dev: Omit<SmartDevice, 'id' | 'lqi'>) => void;
-  onRemoveDevice: (id: string) => void;
   onImportCadBlueprint: (bp: CadBlueprint) => void;
   onResetDefault: () => void;
-  onFetchHaEntities: (adminToken: string) => Promise<HomeAssistantEntitySummary[]>;
-  onSaveDeviceMappings: (
-    homeId: string,
-    mappings: Array<{
-      deviceId: string;
-      displayName: string;
-      roomId: string;
-      deviceType: string;
-      floor: number;
-      entityId: string;
-      installationStatus: InstallationStatus;
-    }>,
-    adminToken: string
-  ) => Promise<unknown>;
   clickToPlaceActive: boolean;
   setClickToPlaceActive: (v: boolean) => void;
   pendingDeviceTemplate: {
@@ -75,11 +57,9 @@ export const InstallerModal: React.FC<InstallerModalProps> = ({
   config,
   setConfig,
   onConnectHub,
-  onRemoveDevice,
+  onOpenConfigureMode,
   onImportCadBlueprint,
   onResetDefault,
-  onFetchHaEntities,
-  onSaveDeviceMappings,
   clickToPlaceActive,
   setClickToPlaceActive,
   pendingDeviceTemplate,
@@ -88,11 +68,6 @@ export const InstallerModal: React.FC<InstallerModalProps> = ({
   const [localHubInput, setLocalHubInput] = useState(config.localHubUrl || '');
   const [remoteHubInput, setRemoteHubInput] = useState(config.remoteHubUrl || '');
   const [homeIdInput, setHomeIdInput] = useState(config.homeId || 'home_01');
-  const [adminTokenInput, setAdminTokenInput] = useState('');
-  const [discoveredEntities, setDiscoveredEntities] = useState<HomeAssistantEntitySummary[]>([]);
-  const [mapperLoading, setMapperLoading] = useState(false);
-  const [mapperSaving, setMapperSaving] = useState(false);
-  const [mapperStatus, setMapperStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [cadJsonText, setCadJsonText] = useState('');
   const [importError, setImportError] = useState<string | null>(null);
 
@@ -140,77 +115,6 @@ export const InstallerModal: React.FC<InstallerModalProps> = ({
     a.download = `${config.homeName.toLowerCase().replace(/\s+/g, '_')}_footprint.json`;
     a.click();
     URL.revokeObjectURL(url);
-  };
-
-  const handleDiscoverEntities = async () => {
-    if (!adminTokenInput.trim()) {
-      setMapperStatus({ ok: false, text: 'Enter Hub Admin Token to discover Home Assistant entities.' });
-      return;
-    }
-    setMapperLoading(true);
-    setMapperStatus(null);
-    try {
-      const list = await onFetchHaEntities(adminTokenInput.trim());
-      setDiscoveredEntities(list);
-      setMapperStatus({
-        ok: true,
-        text: `Discovered ${list.length} controllable Home Assistant entit${list.length === 1 ? 'y' : 'ies'}.`,
-      });
-    } catch (err) {
-      setMapperStatus({
-        ok: false,
-        text: err instanceof Error ? err.message : 'Entity discovery failed',
-      });
-    } finally {
-      setMapperLoading(false);
-    }
-  };
-
-  const handleSaveMappings = async () => {
-    if (!adminTokenInput.trim()) {
-      setMapperStatus({ ok: false, text: 'Enter Hub Admin Token to save mappings.' });
-      return;
-    }
-    const cleanHomeId = homeIdInput.trim();
-    if (!cleanHomeId) {
-      setMapperStatus({ ok: false, text: 'Enter a stable Home ID (e.g. home_silva_01).' });
-      return;
-    }
-    setMapperSaving(true);
-    setMapperStatus(null);
-    try {
-      await onSaveDeviceMappings(
-        cleanHomeId,
-        config.devices.map((d) => ({
-          deviceId: d.deviceId || d.id,
-          displayName: d.name,
-          roomId: d.room,
-          deviceType: d.type,
-          floor: d.floor,
-          entityId: d.entityId || '',
-          installationStatus: d.installationStatus || 'proposed',
-        })),
-        adminTokenInput.trim()
-      );
-      setMapperStatus({ ok: true, text: `Mappings saved to "${cleanHomeId}".` });
-    } catch (err) {
-      setMapperStatus({
-        ok: false,
-        text: err instanceof Error ? err.message : 'Failed to save mappings',
-      });
-    } finally {
-      setMapperSaving(false);
-    }
-  };
-
-  const updateDeviceMappingField = (
-    id: string,
-    patch: Partial<Pick<SmartDevice, 'entityId' | 'installationStatus'>>
-  ) => {
-    setConfig((prev) => ({
-      ...prev,
-      devices: prev.devices.map((d) => (d.id === id ? { ...d, ...patch } : d)),
-    }));
   };
 
   return (
@@ -314,117 +218,25 @@ export const InstallerModal: React.FC<InstallerModalProps> = ({
             </button>
           </div>
 
-          {/* Installer-Only Home Assistant Entity Mapper (Milestone 3) */}
-          <div className="p-4 rounded-xl bg-white/[0.03] border border-sky-400/25 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-xs uppercase tracking-[0.2em] text-sky-300 font-semibold flex items-center gap-2">
-                  <Link2 className="w-3.5 h-3.5" /> 3D Device → Home Assistant Entity Mapper
-                </h3>
-                <p className="text-[11px] text-stone-400 mt-0.5">
-                  Link stable AURA device IDs to real Home Assistant entities and mark devices as Installed after commissioning.
-                </p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <input
-                type="text"
-                value={homeIdInput}
-                onChange={(e) => setHomeIdInput(e.target.value)}
-                placeholder="Home ID (e.g. home_01)"
-                className="px-3 py-2 rounded-lg bg-black/40 border border-white/10 text-xs text-white font-mono outline-none focus:border-sky-400"
-              />
-              <input
-                type="password"
-                value={adminTokenInput}
-                onChange={(e) => setAdminTokenInput(e.target.value)}
-                placeholder="Hub Admin Token"
-                className="px-3 py-2 rounded-lg bg-black/40 border border-white/10 text-xs text-white outline-none focus:border-sky-400"
-              />
-              <button
-                type="button"
-                onClick={handleDiscoverEntities}
-                disabled={mapperLoading}
-                className="px-3 py-2 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-sky-200 text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${mapperLoading ? 'animate-spin' : ''}`} />
-                Discover HA Entities
-              </button>
-            </div>
-
-            {mapperStatus && (
-              <p className={`text-[11px] ${mapperStatus.ok ? 'text-emerald-300' : 'text-rose-300'}`}>
-                {mapperStatus.text}
+          {/* Single-Flow 3D Switch Pairing Shortcut */}
+          <div className="p-4 rounded-xl bg-emerald-500/[0.06] border border-emerald-400/30 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-xs uppercase tracking-[0.2em] text-emerald-300 font-semibold flex items-center gap-2">
+                <Link2 className="w-3.5 h-3.5" /> Pair &amp; Configure Physical Switches in 3D
+              </h3>
+              <p className="text-[11px] text-stone-300 mt-1">
+                Tap any bulb directly on the 3D house or Rooms list to auto-pair Zigbee switches, blink-test bulbs, and save to Hub + Cloud in one click.
               </p>
-            )}
-
-            <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
-              {config.devices.map((d) => (
-                <div
-                  key={d.id}
-                  className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center px-3 py-2 rounded-lg bg-black/30 border border-white/5 text-xs"
-                >
-                  <div className="sm:col-span-4 min-w-0">
-                    <p className="text-stone-100 font-medium truncate">{d.name}</p>
-                    <p className="text-[10px] text-stone-500 font-mono truncate">
-                      {d.deviceId || d.id}
-                    </p>
-                  </div>
-                  <div className="sm:col-span-3">
-                    <select
-                      value={d.installationStatus || 'proposed'}
-                      onChange={(e) =>
-                        updateDeviceMappingField(d.id, {
-                          installationStatus: e.target.value as InstallationStatus,
-                        })
-                      }
-                      className="w-full px-2 py-1.5 rounded bg-black/50 border border-white/10 text-[11px] text-white"
-                    >
-                      <option value="proposed">Proposed (Design)</option>
-                      <option value="installed">Installed (Live)</option>
-                    </select>
-                  </div>
-                  <div className="sm:col-span-4">
-                    <input
-                      list="aura-ha-entities"
-                      type="text"
-                      value={d.entityId || ''}
-                      onChange={(e) =>
-                        updateDeviceMappingField(d.id, { entityId: e.target.value })
-                      }
-                      placeholder="light.living_room_main"
-                      className="w-full px-2 py-1.5 rounded bg-black/50 border border-white/10 text-[11px] font-mono text-sky-200 outline-none focus:border-sky-400"
-                    />
-                  </div>
-                  <div className="sm:col-span-1 flex justify-end">
-                    <button
-                      type="button"
-                      onClick={() => onRemoveDevice(d.id)}
-                      className="p-1.5 text-stone-400 hover:text-rose-400"
-                      title="Remove device"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-              <datalist id="aura-ha-entities">
-                {discoveredEntities.map((ent) => (
-                  <option key={ent.entityId} value={ent.entityId}>
-                    {ent.name} ({ent.state})
-                  </option>
-                ))}
-              </datalist>
             </div>
-
             <button
               type="button"
-              onClick={handleSaveMappings}
-              disabled={mapperSaving}
-              className="px-4 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 text-xs font-semibold transition"
+              onClick={() => {
+                onClose();
+                onOpenConfigureMode();
+              }}
+              className="px-4 py-2 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-xs font-semibold flex items-center gap-1.5 transition shrink-0"
             >
-              {mapperSaving ? 'Saving Mappings…' : 'Save Mappings to Hub'}
+              <Link2 className="w-3.5 h-3.5" /> Open 3D Configure Mode
             </button>
           </div>
 
